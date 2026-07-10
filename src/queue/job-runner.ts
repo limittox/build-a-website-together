@@ -1,0 +1,126 @@
+import { EventEmitter } from "node:events";
+import { cp, mkdir, rm } from "node:fs/promises";
+import path from "node:path";
+import type { AppConfig } from "../config.js";
+import type { Agent, AgentResult, BuildResult } from "../types.js";
+import type { RuntimePaths } from "../runtime/paths.js";
+import type { JobStore } from "../store/job-store.js";
+import { runBuild } from "../build/run-build.js";
+import { Publisher } from "../releases/publisher.js";
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.stack || error.message : String(error);
+}
+
+export class JobRunner {
+  readonly #config: AppConfig;
+  readonly #paths: RuntimePaths;
+  readonly #store: JobStore;
+  readonly #agent: Agent;
+  readonly #publisher: Publisher;
+  readonly #events: EventEmitter;
+  #running = false;
+
+  constructor(options: {
+    config: AppConfig;
+    paths: RuntimePaths;
+    store: JobStore;
+    agent: Agent;
+    publisher: Publisher;
+    events: EventEmitter;
+  }) {
+    this.#config = options.config;
+    this.#paths = options.paths;
+    this.#store = options.store;
+    this.#agent = options.agent;
+    this.#publisher = options.publisher;
+    this.#events = options.events;
+  }
+
+  get isRunning(): boolean {
+    return this.#running;
+  }
+
+  kick(): void {
+    if (this.#running) return;
+    this.#running = true;
+    void this.#drain().finally(() => {
+      this.#running = false;
+      this.#emitChange();
+    });
+  }
+
+  async #drain(): Promise<void> {
+    let job = await this.#store.nextQueued();
+    while (job) {
+      const workspace = path.join(this.#paths.workspaces, job.id);
+      await this.#store.updateJob(job.id, {
+        status: "running",
+        startedAt: new Date().toISOString(),
+      });
+      this.#emitChange();
+
+      try {
+        await rm(workspace, { recursive: true, force: true });
+        await mkdir(path.dirname(workspace), { recursive: true });
+        await cp(this.#paths.canonicalSource, workspace, { recursive: true });
+
+        let agentResult: AgentResult | undefined;
+        let buildResult: BuildResult;
+        try {
+          const state = await this.#store.snapshot();
+          agentResult = await this.#agent.edit(workspace, job.prompt, {
+            ...(state.lastBuildError
+              ? { previousBuildError: state.lastBuildError }
+              : {}),
+          });
+          buildResult = await runBuild(workspace, this.#config.buildTimeoutMs);
+        } catch (error) {
+          buildResult = {
+            ok: false,
+            log: `Agent execution failed before a successful build.\n\n${errorMessage(error)}`,
+          };
+        }
+
+        const publication = await this.#publisher.publish(
+          job.id,
+          workspace,
+          buildResult,
+        );
+        await this.#store.setRelease(
+          publication.releaseId,
+          publication.publishedError ? buildResult.log : null,
+        );
+
+        await this.#store.updateJob(job.id, {
+          status: publication.publishedError ? "published_error" : "published",
+          finishedAt: new Date().toISOString(),
+          releaseId: publication.releaseId,
+          summary:
+            agentResult?.summary ||
+            (publication.publishedError
+              ? "The agent or build failed; an error release was published."
+              : "Frontend published."),
+          buildLog: buildResult.log,
+          ...(agentResult ? { model: agentResult.model } : {}),
+        });
+      } catch (error) {
+        await this.#store.updateJob(job.id, {
+          status: "published_error",
+          finishedAt: new Date().toISOString(),
+          summary: "The publication pipeline failed before selecting a new release.",
+          buildLog: errorMessage(error),
+        });
+      } finally {
+        await rm(workspace, { recursive: true, force: true });
+        this.#emitChange();
+      }
+
+      job = await this.#store.nextQueued();
+    }
+  }
+
+  #emitChange(): void {
+    this.#events.emit("state_changed");
+  }
+}
