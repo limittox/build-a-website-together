@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,47 @@ import process from "node:process";
 
 const projectRoot = process.cwd();
 const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-smoke-"));
+const { runBuild } = await import("../dist/build/run-build.js");
+
+async function verifyBuildSecretsAreScrubbed() {
+  const workspace = path.join(runtimeDirectory, "secret-probe");
+  await mkdir(workspace, { recursive: true });
+  await writeFile(
+    path.join(workspace, "package.json"),
+    `${JSON.stringify({
+      private: true,
+      type: "module",
+      scripts: { build: "node build.mjs" },
+    }, null, 2)}\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(workspace, "build.mjs"),
+    `import { mkdir, writeFile } from "node:fs/promises";
+await mkdir("dist", { recursive: true });
+await writeFile("dist/index.html", process.env.OPENROUTER_API_KEY || "absent");
+`,
+    "utf8",
+  );
+
+  const previous = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "must-not-reach-generated-builds";
+  try {
+    const result = await runBuild(workspace, 30_000);
+    assert.equal(result.ok, true, result.log);
+    assert.ok(result.outputDirectory);
+    assert.equal(
+      await readFile(path.join(result.outputDirectory, "index.html"), "utf8"),
+      "absent",
+    );
+  } finally {
+    if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = previous;
+  }
+}
+
+await verifyBuildSecretsAreScrubbed();
+console.log("✓ generated build processes do not inherit control-plane secrets");
 
 async function availablePort() {
   return new Promise((resolve, reject) => {

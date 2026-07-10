@@ -110,6 +110,6 @@ The smoke run starts isolated local servers, queues two simultaneous prompts, ve
 
 ## Production boundary
 
-The local MVP runs dependency installation and builds as restricted child processes in temporary workspaces, with install scripts disabled and wall-clock limits. Before exposing this to the public internet, move those commands into disposable containers or remote build workers with CPU, memory, network, filesystem, and credential isolation.
+The local MVP runs dependency installation and builds as restricted child processes in temporary workspaces, with install scripts disabled, a scrubbed environment, isolated npm configuration, and wall-clock limits. Local child processes still share the host operating system and filesystem. Before exposing this to the public internet, move those commands into disposable containers or remote build workers with CPU, memory, network, filesystem, and credential isolation.
 
 The clean production scaling path is to replace the JSON `JobStore` with PostgreSQL and the in-process runner with Redis/BullMQ while retaining the same job and publishing interfaces. Serve the immutable control plane and generated site from separate domains.

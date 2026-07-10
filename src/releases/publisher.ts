@@ -33,7 +33,13 @@ function shouldCopySource(workspace: string, source: string): boolean {
   const relative = path.relative(workspace, source);
   if (!relative) return true;
   const firstSegment = relative.split(path.sep)[0];
-  return firstSegment !== "node_modules" && firstSegment !== "dist" && firstSegment !== ".git";
+  return !new Set([
+    ".build-home",
+    ".build-tmp",
+    ".git",
+    "dist",
+    "node_modules",
+  ]).has(firstSegment ?? "");
 }
 
 function errorPage(log: string): string {

@@ -44,16 +44,22 @@ export class JobRunner {
   kick(): void {
     if (this.#running) return;
     this.#running = true;
-    void this.#drain().finally(() => {
-      this.#running = false;
-      this.#emitChange();
-    });
+    void this.#drain()
+      .catch((error: unknown) => {
+        console.error("Job runner stopped unexpectedly:", error);
+      })
+      .finally(async () => {
+        this.#running = false;
+        this.#emitChange();
+        if (await this.#store.nextQueued()) this.kick();
+      });
   }
 
   async #drain(): Promise<void> {
     let job = await this.#store.nextQueued();
     while (job) {
-      const workspace = path.join(this.#paths.workspaces, job.id);
+      const jobId = job.id;
+      const workspace = path.join(this.#paths.workspaces, jobId);
       await this.#store.updateJob(job.id, {
         status: "running",
         startedAt: new Date().toISOString(),
@@ -112,7 +118,9 @@ export class JobRunner {
           buildLog: errorMessage(error),
         });
       } finally {
-        await rm(workspace, { recursive: true, force: true });
+        await rm(workspace, { recursive: true, force: true }).catch((error: unknown) => {
+          console.warn(`Could not clean job workspace ${jobId}:`, error);
+        });
         this.#emitChange();
       }
 
