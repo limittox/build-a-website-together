@@ -1,0 +1,115 @@
+# Build a Website Together
+
+A single public frontend that anyone can rewrite with a prompt. Prompts enter a shared FIFO queue, an OpenRouter-powered coding agent edits the current frontend source, and every result publishes automatically. Successful builds replace the site; failed builds publish their error output so the next visitor can repair them.
+
+The generated page can break itself. The prompt composer cannot: it lives in a separate control plane and loads the mutable site from another origin.
+
+## What the MVP includes
+
+- One globally shared frontend project
+- Anonymous prompts with lightweight per-IP throttling
+- Durable, exactly-one-at-a-time FIFO processing
+- OpenRouter tool-calling agent with scoped file access
+- Arbitrary frontend source and npm dependency edits
+- Automatic static builds and immutable releases
+- Automatic build-error releases
+- Live queue state and recent prompt history over server-sent events
+- A deterministic mock agent for local demos and verification
+
+The MVP deliberately does not generate backend routes, synchronize arbitrary in-page state, or run multiple queue workers.
+
+## Requirements
+
+- Node.js 22 or newer
+- An OpenRouter API key for live model edits
+
+## Start locally
+
+```powershell
+Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+Open the control plane at [http://localhost:3000](http://localhost:3000). The generated site is served separately at [http://localhost:4173](http://localhost:4173) and is normally viewed through the control plane.
+
+Put your OpenRouter key in `.env`:
+
+```dotenv
+OPENROUTER_API_KEY=your_key_here
+OPENROUTER_MODEL=openai/gpt-5.2
+```
+
+The selected model must support tool calling. The key never enters browser code or the mutable frontend workspace.
+
+## Offline demonstration mode
+
+To exercise the complete queue and publication flow without spending model credits:
+
+```dotenv
+MOCK_AGENT=true
+```
+
+Normal prompts produce a polished page containing the request. A prompt containing `[break]` produces invalid JavaScript, causing the platform to publish its build-error page. The next normal prompt repairs it.
+
+## Runtime behavior
+
+The server initializes `runtime/` on first start:
+
+```text
+runtime/
+├── state.json                 durable queue and release metadata
+├── current-release.json       atomic live-release pointer
+├── site-source/               canonical source for the next agent
+├── workspaces/                temporary per-job editing directories
+└── releases/                  immutable successful or error releases
+```
+
+For each job, the worker copies canonical source into a fresh workspace, lets the agent edit it, installs dependencies, runs the frontend build, preserves the edited source, and publishes either `dist/` or an error page. A later job therefore sees broken source plus the previous build error and can repair it.
+
+Interrupted `running` jobs return to the queue when the server restarts.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENROUTER_API_KEY` | empty | Server-side OpenRouter bearer token |
+| `OPENROUTER_MODEL` | `openai/gpt-5.2` | Tool-capable model ID |
+| `MOCK_AGENT` | `false` | Use the deterministic offline agent |
+| `CONTROL_PORT` | `3000` | Prompt UI and API port |
+| `SITE_PORT` | `4173` | Mutable release origin port |
+| `PUBLIC_SITE_URL` | `http://localhost:4173` | Browser-visible generated-site origin |
+| `RUNTIME_DIR` | `runtime` | Durable mutable data directory |
+| `MAX_PROMPT_LENGTH` | `8000` | Maximum prompt characters |
+| `RATE_LIMIT_MAX` | `3` | Accepted prompts per IP/window |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | Rate-limit window |
+| `AGENT_MAX_TURNS` | `24` | Maximum model tool-call turns per job |
+| `BUILD_TIMEOUT_MS` | `120000` | Per-command install/build timeout |
+
+## HTTP surface
+
+```text
+GET  /health          process health and agent mode
+GET  /api/config      browser-safe configuration
+GET  /api/state       current release and recent jobs
+POST /api/prompts     enqueue { "prompt": "..." }
+GET  /api/events      server-sent queue/release events
+```
+
+The generated-site origin exposes only files from the current immutable release.
+
+## Verify the MVP
+
+```powershell
+npm run typecheck
+npm run build
+npm run smoke
+```
+
+The smoke run starts isolated local servers, queues two simultaneous prompts, verifies non-overlapping FIFO execution, checks a successful release, publishes a deliberate failure, and then repairs it through another prompt.
+
+## Production boundary
+
+The local MVP runs dependency installation and builds as restricted child processes in temporary workspaces, with install scripts disabled and wall-clock limits. Before exposing this to the public internet, move those commands into disposable containers or remote build workers with CPU, memory, network, filesystem, and credential isolation.
+
+The clean production scaling path is to replace the JSON `JobStore` with PostgreSQL and the in-process runner with Redis/BullMQ while retaining the same job and publishing interfaces. Serve the immutable control plane and generated site from separate domains.
