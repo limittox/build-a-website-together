@@ -212,7 +212,6 @@ export class OpenRouterAgent implements Agent {
           model: this.#config.openRouterModel,
           messages,
           tools: TOOL_DEFINITIONS,
-          parallel_tool_calls: false,
           provider: { require_parameters: true },
         }),
       });
