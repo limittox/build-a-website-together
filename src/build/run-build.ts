@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { access, mkdir, rm } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import type { BuildResult } from "../types.js";
 
 const MAX_LOG_CHARACTERS = 20_000;
+const MAX_RELEASE_ENTRIES = 10_000;
+const RELEASE_VALIDATION_TIMEOUT_MS = 15_000;
 const BUILD_CONTAINER_LABEL = "com.yathuarul.build-together.role=generated-build";
 
 interface CommandResult {
@@ -208,6 +210,58 @@ async function fileExists(target: string): Promise<boolean> {
   }
 }
 
+async function validateOutputDirectory(
+  root: string,
+  maxReleaseBytes: number,
+): Promise<void> {
+  const pending = [root];
+  const deadline = Date.now() + RELEASE_VALIDATION_TIMEOUT_MS;
+  let entries = 0;
+  let totalBytes = 0;
+
+  while (pending.length > 0) {
+    if (Date.now() > deadline) {
+      throw new Error("Generated release validation timed out.");
+    }
+    const directory = pending.pop();
+    if (!directory) continue;
+
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      entries += 1;
+      if (entries > MAX_RELEASE_ENTRIES) {
+        throw new Error(
+          `Generated release exceeds the ${MAX_RELEASE_ENTRIES}-entry limit.`,
+        );
+      }
+      if (Date.now() > deadline) {
+        throw new Error("Generated release validation timed out.");
+      }
+
+      const target = path.join(directory, entry.name);
+      const details = await lstat(target);
+      if (details.isSymbolicLink()) {
+        throw new Error("Generated releases cannot contain symbolic links.");
+      }
+      if (details.isDirectory()) {
+        pending.push(target);
+        continue;
+      }
+      if (!details.isFile()) {
+        throw new Error("Generated releases may contain only files and directories.");
+      }
+
+      totalBytes += details.size;
+      if (totalBytes > maxReleaseBytes) {
+        throw new Error(`Generated release exceeds the ${maxReleaseBytes}-byte limit.`);
+      }
+    }
+  }
+
+  if (!(await fileExists(path.join(root, "index.html")))) {
+    throw new Error("Build finished without creating dist/index.html.");
+  }
+}
+
 async function runLocalBuild(
   workspace: string,
   timeoutMs: number,
@@ -376,21 +430,42 @@ async function runDockerBuild(
         containerName,
         "/bin/sh",
         "-ec",
-        "test -f /workspace/dist/index.html && du -sb /workspace/dist | cut -f1",
+        `test -f /workspace/dist/index.html
+entries="$(find /workspace/dist -xdev -printf . | wc -c)"
+test "$entries" -le ${MAX_RELEASE_ENTRIES}
+bytes="$(du -sb /workspace/dist | cut -f1)"
+printf '%s %s\n' "$bytes" "$entries"`,
       ],
       30_000,
       "$ validate generated release",
       containerName,
     );
-    const releaseBytes = Number.parseInt(validation.stdout.trim(), 10);
+    const [releaseBytesText, releaseEntriesText] = validation.stdout.trim().split(/\s+/);
+    const releaseBytes = Number.parseInt(releaseBytesText ?? "", 10);
+    const releaseEntries = Number.parseInt(releaseEntriesText ?? "", 10);
     if (
       validation.code !== 0 ||
       !Number.isFinite(releaseBytes) ||
-      releaseBytes > options.maxReleaseBytes
+      releaseBytes > options.maxReleaseBytes ||
+      !Number.isFinite(releaseEntries) ||
+      releaseEntries > MAX_RELEASE_ENTRIES
     ) {
       return {
         ok: false,
-        log: `${combinedLog}\nBuild output is missing or exceeds the ${options.maxReleaseBytes}-byte release limit.`,
+        log: `${combinedLog}\nBuild output is missing or exceeds the release size or entry-count limit.`,
+      };
+    }
+
+    const paused = await runDocker(
+      ["pause", containerName],
+      30_000,
+      "$ freeze generated build filesystem",
+      containerName,
+    );
+    if (paused.code !== 0) {
+      return {
+        ok: false,
+        log: `${combinedLog}\n${paused.log}`.slice(-MAX_LOG_CHARACTERS),
       };
     }
 
@@ -406,6 +481,17 @@ async function runDockerBuild(
       return {
         ok: false,
         log: `${combinedLog}\n${copied.log}`.slice(-MAX_LOG_CHARACTERS),
+      };
+    }
+
+    try {
+      await validateOutputDirectory(outputDirectory, options.maxReleaseBytes);
+    } catch (error) {
+      await rm(outputDirectory, { recursive: true, force: true });
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        log: `${combinedLog}\nGenerated release rejected: ${message}`.slice(-MAX_LOG_CHARACTERS),
       };
     }
 

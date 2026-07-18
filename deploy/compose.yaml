@@ -71,7 +71,6 @@ services:
     environment:
       CONTROL_DOMAIN: "${CONTROL_DOMAIN}"
       LIVE_DOMAIN: "${LIVE_DOMAIN}"
-      VPS_IP: "${VPS_IP}"
     ports:
       - "80:80"
       - "443:443"

@@ -27,7 +27,3 @@
 
   reverse_proxy app:4173
 }
-
-http://{$VPS_IP} {
-  reverse_proxy app:3000
-}

@@ -55,10 +55,9 @@ try {
   $remoteScript = @'
 set -euo pipefail
 
-vps_ip="$1"
-control_domain="$2"
-live_domain="$3"
-ssh_user="$4"
+control_domain="$1"
+live_domain="$2"
+ssh_user="$3"
 archive="/home/${ssh_user}/build-together-release.tar.gz"
 uploaded_env="/home/${ssh_user}/.build-together-app.env"
 app_root="/opt/build-a-website-together"
@@ -78,11 +77,18 @@ sudo systemctl enable --now docker
 sudo ufw allow OpenSSH
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
+sudo ufw allow 443/udp
 sudo ufw --force enable
 
 sudo mkdir -p "${app_root}/releases" "${runtime_root}" "${configuration_root}" "${release}"
 sudo chown -R 1000:1000 "${runtime_root}"
 sudo tar -xzf "${archive}" --no-same-owner -C "${release}"
+previous_release="$(readlink -f "${app_root}/current" 2>/dev/null || true)"
+had_previous_env=0
+if [ -f "${configuration_root}/app.env" ]; then
+  sudo cp "${configuration_root}/app.env" "${configuration_root}/app.env.previous"
+  had_previous_env=1
+fi
 sudo ln -sfn "${release}" "${app_root}/current"
 sudo install -o root -g root -m 600 "${uploaded_env}" "${configuration_root}/app.env"
 
@@ -93,47 +99,62 @@ APP_ENV_FILE=${configuration_root}/app.env
 DOCKER_GID=${docker_gid}
 CONTROL_DOMAIN=${control_domain}
 LIVE_DOMAIN=${live_domain}
-VPS_IP=${vps_ip}
 EOF
 sudo chmod 600 "${configuration_root}/compose.env"
 
-sudo docker pull node:22-bookworm-slim
-sudo docker compose \
+compose=(sudo docker compose \
   --env-file "${configuration_root}/compose.env" \
-  -f "${app_root}/current/deploy/compose.yaml" \
-  up -d --build --remove-orphans
+  -f "${app_root}/current/deploy/compose.yaml")
+
+rollback() {
+  echo "Deployment failed; restoring the previous application release." >&2
+  if [ -n "${previous_release}" ] && [ -d "${previous_release}" ]; then
+    sudo ln -sfn "${previous_release}" "${app_root}/current"
+    if [ "${had_previous_env}" -eq 1 ]; then
+      sudo mv "${configuration_root}/app.env.previous" "${configuration_root}/app.env"
+    fi
+    compose=(sudo docker compose \
+      --env-file "${configuration_root}/compose.env" \
+      -f "${app_root}/current/deploy/compose.yaml")
+    "${compose[@]}" up -d --build --force-recreate --remove-orphans || true
+  fi
+}
+
+if ! sudo docker pull node:22-bookworm-slim; then
+  rollback
+  exit 1
+fi
+if ! "${compose[@]}" up -d --build --force-recreate --remove-orphans; then
+  rollback
+  exit 1
+fi
 
 ready=0
-for attempt in $(seq 1 30); do
-  if curl --fail --silent --show-error \
-    --header "Host: ${vps_ip}" \
-    "http://127.0.0.1/health" >/dev/null; then
+for attempt in $(seq 1 60); do
+  if curl --fail --silent --show-error "https://${control_domain}/health" >/dev/null \
+    && curl --fail --silent --show-error "https://${live_domain}/" >/dev/null; then
     ready=1
     break
   fi
   sleep 2
 done
 if [ "${ready}" -ne 1 ]; then
-  sudo docker compose \
-    --env-file "${configuration_root}/compose.env" \
-    -f "${app_root}/current/deploy/compose.yaml" \
-    ps
-  sudo docker compose \
-    --env-file "${configuration_root}/compose.env" \
-    -f "${app_root}/current/deploy/compose.yaml" \
-    logs --tail 100
+  "${compose[@]}" ps
+  "${compose[@]}" logs --tail 100
+  rollback
   exit 1
 fi
 
 sudo find "${app_root}/releases" -mindepth 1 -maxdepth 1 -type d \
   -printf '%T@ %p\n' | sort -nr | awk 'NR > 5 { print $2 }' | xargs -r sudo rm -rf
 sudo docker image prune -f >/dev/null
+sudo rm -f "${configuration_root}/app.env.previous"
 rm -f "${archive}" "${uploaded_env}"
 
 echo "Deployment is healthy."
 '@
 
-  $invocation = "bash -s -- '$VpsHost' '$ControlDomain' '$LiveDomain' '$SshUser'"
+  $invocation = "bash -s -- '$ControlDomain' '$LiveDomain' '$SshUser'"
   $remoteScript | & ssh -i $IdentityFile -o BatchMode=yes $remote $invocation
   if ($LASTEXITCODE -ne 0) {
     throw "The VPS deployment did not become healthy."

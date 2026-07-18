@@ -1,4 +1,4 @@
-import { access, readFile, stat } from "node:fs/promises";
+import { access, lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import type { RuntimePaths } from "../runtime/paths.js";
@@ -7,10 +7,16 @@ interface ReleasePointer {
   releaseId: string;
 }
 
-async function isFile(target: string): Promise<boolean> {
+async function isSafeFile(root: string, target: string): Promise<boolean> {
   try {
     await access(target);
-    return (await stat(target)).isFile();
+    const details = await lstat(target);
+    if (details.isSymbolicLink() || !details.isFile()) return false;
+
+    const resolvedRoot = await realpath(root);
+    const resolvedTarget = await realpath(target);
+    const boundary = `${resolvedRoot}${path.sep}`;
+    return resolvedTarget.startsWith(boundary);
   } catch {
     return false;
   }
@@ -42,9 +48,15 @@ export function createSiteServer(paths: RuntimePaths): Express {
       const releaseDirectory = await currentReleaseDirectory(paths);
       const requested = path.resolve(releaseDirectory, `.${request.path}`);
       const boundary = `${path.resolve(releaseDirectory)}${path.sep}`;
-      const safeTarget = requested.startsWith(boundary) && (await isFile(requested))
+      const indexFile = path.join(releaseDirectory, "index.html");
+      const requestedIsSafe = requested.startsWith(boundary) &&
+        (await isSafeFile(releaseDirectory, requested));
+      const safeTarget = requestedIsSafe
         ? requested
-        : path.join(releaseDirectory, "index.html");
+        : (await isSafeFile(releaseDirectory, indexFile) ? indexFile : undefined);
+      if (!safeTarget) {
+        throw new Error("The current release does not contain a safe index.html file.");
+      }
 
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
