@@ -10,6 +10,7 @@ const MAX_LOG_CHARACTERS = 20_000;
 const MAX_RELEASE_ENTRIES = 10_000;
 const RELEASE_VALIDATION_TIMEOUT_MS = 15_000;
 const BUILD_CONTAINER_LABEL = "com.yathuarul.build-together.role=generated-build";
+const BUILD_VOLUME_LABEL = "com.yathuarul.build-together.role=generated-build-workspace";
 
 interface CommandResult {
   code: number | null;
@@ -201,6 +202,18 @@ function forceRemoveContainer(containerName: string): Promise<void> {
   });
 }
 
+function forceRemoveVolume(volumeName: string): Promise<void> {
+  return new Promise((resolve) => {
+    const child = spawn("docker", ["volume", "rm", "-f", volumeName], {
+      env: dockerEnvironment(),
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    child.once("error", () => resolve());
+    child.once("close", () => resolve());
+  });
+}
+
 async function fileExists(target: string): Promise<boolean> {
   try {
     await access(target);
@@ -303,7 +316,10 @@ async function runDockerBuild(
   options: DockerBuildOptions,
 ): Promise<BuildResult> {
   const containerName = `build-together-${randomUUID()}`;
+  const copyContainerName = `${containerName}-copy`;
+  const workspaceVolume = `${containerName}-workspace`;
   const outputDirectory = path.join(workspace, ".build-output");
+  const hostOutputDirectory = path.join(options.hostWorkspace, ".build-output");
   const memory = options.memory.toLowerCase();
   let combinedLog = "";
 
@@ -346,8 +362,8 @@ async function runDockerBuild(
     "NPM_CONFIG_USERCONFIG=/workspace/.build-home/.npmrc",
     "--env",
     "TMPDIR=/tmp",
-    "--tmpfs",
-    `/workspace:rw,exec,nosuid,nodev,size=${options.workspaceSize},uid=1000,gid=1000,mode=0700`,
+    "--mount",
+    `type=volume,src=${workspaceVolume},dst=/workspace,volume-nocopy`,
     "--tmpfs",
     "/tmp:rw,noexec,nosuid,nodev,size=256m,uid=1000,gid=1000,mode=0700",
     "--mount",
@@ -360,6 +376,29 @@ async function runDockerBuild(
   ];
 
   try {
+    const volume = await runDocker(
+      [
+        "volume",
+        "create",
+        "--driver",
+        "local",
+        "--label",
+        BUILD_VOLUME_LABEL,
+        "--opt",
+        "type=tmpfs",
+        "--opt",
+        "device=tmpfs",
+        "--opt",
+        `o=size=${options.workspaceSize},uid=1000,gid=1000,mode=0700`,
+        workspaceVolume,
+      ],
+      30_000,
+      "$ create isolated generated-build workspace",
+    );
+    if (volume.code !== 0) {
+      return { ok: false, log: volume.log.slice(-MAX_LOG_CHARACTERS) };
+    }
+
     const created = await runDocker(
       createArguments,
       60_000,
@@ -472,10 +511,43 @@ printf '%s %s\n' "$bytes" "$entries"`,
     await rm(outputDirectory, { recursive: true, force: true });
     await mkdir(outputDirectory, { recursive: true });
     const copied = await runDocker(
-      ["cp", `${containerName}:/workspace/dist/.`, outputDirectory],
+      [
+        "run",
+        "--rm",
+        "--name",
+        copyContainerName,
+        "--label",
+        BUILD_CONTAINER_LABEL,
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--user",
+        "1000:1000",
+        "--cpus",
+        "0.25",
+        "--memory",
+        "128m",
+        "--memory-swap",
+        "128m",
+        "--pids-limit",
+        "64",
+        "--mount",
+        `type=volume,src=${workspaceVolume},dst=/input,readonly`,
+        "--mount",
+        `type=bind,src=${hostOutputDirectory},dst=/output`,
+        "--entrypoint",
+        "/bin/sh",
+        options.image,
+        "-ec",
+        "cp -a /input/dist/. /output/",
+      ],
       60_000,
       "$ copy validated release",
-      containerName,
+      copyContainerName,
     );
     if (copied.code !== 0) {
       return {
@@ -497,7 +569,9 @@ printf '%s %s\n' "$bytes" "$entries"`,
 
     return { ok: true, log: combinedLog, outputDirectory };
   } finally {
+    await forceRemoveContainer(copyContainerName);
     await forceRemoveContainer(containerName);
+    await forceRemoveVolume(workspaceVolume);
   }
 }
 
@@ -510,14 +584,31 @@ export async function cleanupStaleBuildContainers(): Promise<void> {
   if (listed.code !== 0) throw new Error(listed.log);
 
   const identifiers = listed.stdout.split(/\s+/).filter(Boolean);
-  if (identifiers.length === 0) return;
+  if (identifiers.length > 0) {
+    const removed = await runDocker(
+      ["rm", "-f", ...identifiers],
+      60_000,
+      "$ remove stale generated-build containers",
+    );
+    if (removed.code !== 0) throw new Error(removed.log);
+  }
 
-  const removed = await runDocker(
-    ["rm", "-f", ...identifiers],
-    60_000,
-    "$ remove stale generated-build containers",
+  const listedVolumes = await runDocker(
+    ["volume", "ls", "-q", "--filter", `label=${BUILD_VOLUME_LABEL}`],
+    30_000,
+    "$ find stale generated-build workspace volumes",
   );
-  if (removed.code !== 0) throw new Error(removed.log);
+  if (listedVolumes.code !== 0) throw new Error(listedVolumes.log);
+
+  const volumes = listedVolumes.stdout.split(/\s+/).filter(Boolean);
+  if (volumes.length === 0) return;
+
+  const removedVolumes = await runDocker(
+    ["volume", "rm", "-f", ...volumes],
+    60_000,
+    "$ remove stale generated-build workspace volumes",
+  );
+  if (removedVolumes.code !== 0) throw new Error(removedVolumes.log);
 }
 
 export async function runBuild(
