@@ -85,6 +85,16 @@ Interrupted `running` jobs return to the queue when the server restarts.
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Rate-limit window |
 | `AGENT_MAX_TURNS` | `24` | Maximum model tool-call turns per job |
 | `BUILD_TIMEOUT_MS` | `120000` | Per-command install/build timeout |
+| `BUILD_RUNNER` | `local` | Use `docker` for disposable production builds |
+| `BUILD_HOST_RUNTIME_DIR` | empty | Host runtime path mounted into the app container |
+| `BUILD_DOCKER_IMAGE` | `node:22-bookworm-slim` | Disposable build image |
+| `BUILD_DOCKER_CPUS` | `1` | CPU limit for generated builds |
+| `BUILD_DOCKER_MEMORY` | `1536m` | Memory and swap limit for generated builds |
+| `BUILD_DOCKER_PIDS_LIMIT` | `256` | Process limit for generated builds |
+| `BUILD_WORKSPACE_SIZE` | `1g` | Size limit for the generated-build tmpfs |
+| `MAX_RELEASE_BYTES` | `100000000` | Maximum published static bundle size |
+| `MAX_RELEASES` | `25` | Number of immutable releases retained on disk |
+| `TRUST_PROXY_HOPS` | `0` | Trusted reverse-proxy hops for per-IP throttling |
 
 ## HTTP surface
 
@@ -110,6 +120,25 @@ The smoke run starts isolated local servers, queues two simultaneous prompts, ve
 
 ## Production boundary
 
-The local MVP runs dependency installation and builds as restricted child processes in temporary workspaces, with install scripts disabled, a scrubbed environment, isolated npm configuration, and wall-clock limits. Local child processes still share the host operating system and filesystem. Before exposing this to the public internet, move those commands into disposable containers or remote build workers with CPU, memory, network, filesystem, and credential isolation.
+Local development runs dependency installation and builds as restricted child processes in temporary workspaces, with install scripts disabled, a scrubbed environment, isolated npm configuration, and wall-clock limits.
+
+The bundled production stack uses disposable Docker containers. Each generated build receives a read-only source mount, a size-limited in-memory workspace, explicit CPU/memory/process/time limits, no host credentials, no Docker socket, and no network during the frontend build. Dependency installation has temporary network access with package scripts disabled. Only a validated, size-limited `dist/` directory is copied back to the application.
 
 The clean production scaling path is to replace the JSON `JobStore` with PostgreSQL and the in-process runner with Redis/BullMQ while retaining the same job and publishing interfaces. Serve the immutable control plane and generated site from separate domains.
+
+## Deploy to the OVH VPS
+
+The production configuration serves:
+
+- `https://build.yathuarul.xyz` as the permanent prompt and queue interface;
+- `https://live.yathuarul.xyz` as the mutable generated site.
+
+Both DNS `A` records must point to `139.99.155.137`. Keep the OpenRouter settings in the repository-root `.env`; that file is transferred directly to `/etc/build-a-website-together/app.env` and is never included in Git or the application image.
+
+From PowerShell on the deployment machine:
+
+```powershell
+.\scripts\deploy-vps.ps1
+```
+
+The script installs Docker and the firewall packages when needed, preserves runtime data across deployments, builds the application image, starts Caddy with automatic HTTPS, waits for the health endpoint, and retains the five latest application-source deployments. Generated-site releases have their own bounded retention inside `runtime/`.

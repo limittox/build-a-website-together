@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import process from "node:process";
 import { MockAgent } from "./agent/mock-agent.js";
 import { OpenRouterAgent } from "./agent/openrouter-agent.js";
+import { cleanupStaleBuildContainers } from "./build/run-build.js";
 import { loadConfig } from "./config.js";
 import { createControlServer } from "./http/control-server.js";
 import { createSiteServer } from "./http/site-server.js";
@@ -28,6 +29,9 @@ async function close(server: Server): Promise<void> {
 
 async function start(): Promise<void> {
   const config = loadConfig();
+  if (config.buildRunner === "docker") {
+    await cleanupStaleBuildContainers();
+  }
   const paths = createRuntimePaths(config);
   await bootstrapRuntime(paths);
 
@@ -43,7 +47,7 @@ async function start(): Promise<void> {
     paths,
     store,
     agent,
-    publisher: new Publisher(paths),
+    publisher: new Publisher(paths, config.maxReleases),
     events,
   });
 

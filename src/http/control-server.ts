@@ -25,6 +25,9 @@ export function createControlServer(options: {
   const limiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
   const app = express();
   app.disable("x-powered-by");
+  if (config.trustProxyHops > 0) {
+    app.set("trust proxy", config.trustProxyHops);
+  }
   app.use(express.json({ limit: "32kb" }));
 
   app.get("/health", (_request, response) => {

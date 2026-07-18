@@ -5,11 +5,42 @@ import type { AppConfig } from "../config.js";
 import type { Agent, AgentResult, BuildResult } from "../types.js";
 import type { RuntimePaths } from "../runtime/paths.js";
 import type { JobStore } from "../store/job-store.js";
-import { runBuild } from "../build/run-build.js";
+import { runBuild, type DockerBuildOptions } from "../build/run-build.js";
 import { Publisher } from "../releases/publisher.js";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.stack || error.message : String(error);
+}
+
+function dockerBuildOptions(
+  config: AppConfig,
+  paths: RuntimePaths,
+  workspace: string,
+): DockerBuildOptions | undefined {
+  if (config.buildRunner !== "docker") return undefined;
+  if (!config.buildHostRuntimeDir) {
+    throw new Error("Docker build isolation is missing its host runtime path.");
+  }
+
+  const relative = path.relative(paths.root, workspace);
+  if (
+    !relative ||
+    path.isAbsolute(relative) ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`)
+  ) {
+    throw new Error("The generated-build workspace is outside the runtime directory.");
+  }
+
+  return {
+    hostWorkspace: path.join(config.buildHostRuntimeDir, relative),
+    image: config.buildDockerImage,
+    cpus: config.buildDockerCpus,
+    memory: config.buildDockerMemory,
+    pidsLimit: config.buildDockerPidsLimit,
+    workspaceSize: config.buildWorkspaceSize,
+    maxReleaseBytes: config.maxReleaseBytes,
+  };
 }
 
 export class JobRunner {
@@ -80,7 +111,11 @@ export class JobRunner {
               ? { previousBuildError: state.lastBuildError }
               : {}),
           });
-          buildResult = await runBuild(workspace, this.#config.buildTimeoutMs);
+          buildResult = await runBuild(
+            workspace,
+            this.#config.buildTimeoutMs,
+            dockerBuildOptions(this.#config, this.#paths, workspace),
+          );
         } catch (error) {
           buildResult = {
             ok: false,

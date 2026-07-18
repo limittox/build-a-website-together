@@ -1,0 +1,33 @@
+{
+  admin off
+}
+
+{$CONTROL_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Content-Security-Policy "default-src 'self'; base-uri 'none'; connect-src 'self'; font-src https://fonts.gstatic.com; form-action 'self'; frame-ancestors 'none'; frame-src https://{$LIVE_DOMAIN}; img-src 'self' data: blob:; object-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com"
+    Referrer-Policy "no-referrer"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    -Server
+  }
+
+  reverse_proxy app:3000
+}
+
+{$LIVE_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Referrer-Policy "no-referrer"
+    X-Content-Type-Options "nosniff"
+    -Server
+  }
+
+  reverse_proxy app:4173
+}
+
+http://{$VPS_IP} {
+  reverse_proxy app:3000
+}

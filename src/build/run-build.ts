@@ -1,16 +1,29 @@
-import { access, mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { access, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import type { BuildResult } from "../types.js";
 
 const MAX_LOG_CHARACTERS = 20_000;
+const BUILD_CONTAINER_LABEL = "com.yathuarul.build-together.role=generated-build";
 
 interface CommandResult {
   code: number | null;
   log: string;
+  stdout: string;
   timedOut: boolean;
+}
+
+export interface DockerBuildOptions {
+  hostWorkspace: string;
+  image: string;
+  cpus: number;
+  memory: string;
+  pidsLimit: number;
+  workspaceSize: string;
+  maxReleaseBytes: number;
 }
 
 function appendLog(existing: string, chunk: Buffer | string): string {
@@ -18,8 +31,19 @@ function appendLog(existing: string, chunk: Buffer | string): string {
   return combined.slice(-MAX_LOG_CHARACTERS);
 }
 
-function buildEnvironment(workspace: string): NodeJS.ProcessEnv {
-  const passthrough = new Set([
+function selectedEnvironment(names: string[]): NodeJS.ProcessEnv {
+  const allowed = new Set(names.map((name) => name.toUpperCase()));
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && allowed.has(name.toUpperCase())) {
+      environment[name] = value;
+    }
+  }
+  return environment;
+}
+
+function localBuildEnvironment(workspace: string): NodeJS.ProcessEnv {
+  const environment = selectedEnvironment([
     "COMSPEC",
     "LANG",
     "LC_ALL",
@@ -31,13 +55,6 @@ function buildEnvironment(workspace: string): NodeJS.ProcessEnv {
     "SYSTEMROOT",
     "WINDIR",
   ]);
-  const environment: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (value !== undefined && passthrough.has(name.toUpperCase())) {
-      environment[name] = value;
-    }
-  }
-
   const buildHome = path.join(workspace, ".build-home");
   const buildTemporary = path.join(workspace, ".build-tmp");
   return {
@@ -56,36 +73,55 @@ function buildEnvironment(workspace: string): NodeJS.ProcessEnv {
   };
 }
 
-async function runCommand(
-  workspace: string,
-  argumentsValue: string[],
-  timeoutMs: number,
-): Promise<CommandResult> {
-  const npmCommand = process.platform === "win32"
-    ? process.env.ComSpec || "cmd.exe"
-    : "npm";
-  const commandArguments = process.platform === "win32"
-    ? ["/d", "/s", "/c", "npm", ...argumentsValue]
-    : argumentsValue;
+function dockerEnvironment(): NodeJS.ProcessEnv {
+  return selectedEnvironment([
+    "DOCKER_CERT_PATH",
+    "DOCKER_CONFIG",
+    "DOCKER_CONTEXT",
+    "DOCKER_HOST",
+    "DOCKER_TLS_VERIFY",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "PATH",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "WINDIR",
+  ]);
+}
 
+function runProcess(options: {
+  command: string;
+  argumentsValue: string[];
+  cwd?: string;
+  env: NodeJS.ProcessEnv;
+  display: string;
+  timeoutMs: number;
+  timeoutContainer?: string;
+}): Promise<CommandResult> {
   return new Promise((resolve) => {
-    const child = spawn(npmCommand, commandArguments, {
-      cwd: workspace,
-      env: buildEnvironment(workspace),
+    const child = spawn(options.command, options.argumentsValue, {
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+      env: options.env,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    let log = `$ npm ${argumentsValue.join(" ")}\n`;
+    let log = `${options.display}\n`;
+    let stdout = "";
     let timedOut = false;
     let settled = false;
 
     const timer = setTimeout(() => {
       timedOut = true;
+      if (options.timeoutContainer) {
+        void forceRemoveContainer(options.timeoutContainer);
+      }
       child.kill("SIGKILL");
-    }, timeoutMs);
+    }, options.timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
+      stdout = appendLog(stdout, chunk);
       log = appendLog(log, chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
@@ -98,7 +134,8 @@ async function runCommand(
       clearTimeout(timer);
       resolve({
         code: null,
-        log: appendLog(log, `\nUnable to start npm: ${error.message}\n`),
+        log: appendLog(log, `\nUnable to start command: ${error.message}\n`),
+        stdout,
         timedOut,
       });
     });
@@ -107,8 +144,58 @@ async function runCommand(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ code, log, timedOut });
+      resolve({ code, log, stdout, timedOut });
     });
+  });
+}
+
+async function runLocalNpm(
+  workspace: string,
+  argumentsValue: string[],
+  timeoutMs: number,
+): Promise<CommandResult> {
+  const npmCommand = process.platform === "win32"
+    ? process.env.ComSpec || "cmd.exe"
+    : "npm";
+  const commandArguments = process.platform === "win32"
+    ? ["/d", "/s", "/c", "npm", ...argumentsValue]
+    : argumentsValue;
+
+  return runProcess({
+    command: npmCommand,
+    argumentsValue: commandArguments,
+    cwd: workspace,
+    env: localBuildEnvironment(workspace),
+    display: `$ npm ${argumentsValue.join(" ")}`,
+    timeoutMs,
+  });
+}
+
+function runDocker(
+  argumentsValue: string[],
+  timeoutMs: number,
+  display: string,
+  timeoutContainer?: string,
+): Promise<CommandResult> {
+  return runProcess({
+    command: "docker",
+    argumentsValue,
+    env: dockerEnvironment(),
+    display,
+    timeoutMs,
+    ...(timeoutContainer ? { timeoutContainer } : {}),
+  });
+}
+
+function forceRemoveContainer(containerName: string): Promise<void> {
+  return new Promise((resolve) => {
+    const child = spawn("docker", ["rm", "-f", containerName], {
+      env: dockerEnvironment(),
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    child.once("error", () => resolve());
+    child.once("close", () => resolve());
   });
 }
 
@@ -121,14 +208,14 @@ async function fileExists(target: string): Promise<boolean> {
   }
 }
 
-export async function runBuild(
+async function runLocalBuild(
   workspace: string,
   timeoutMs: number,
 ): Promise<BuildResult> {
   await mkdir(path.join(workspace, ".build-home"), { recursive: true });
   await mkdir(path.join(workspace, ".build-tmp"), { recursive: true });
 
-  const install = await runCommand(
+  const install = await runLocalNpm(
     workspace,
     ["install", "--ignore-scripts", "--no-audit", "--no-fund"],
     timeoutMs,
@@ -138,7 +225,7 @@ export async function runBuild(
     return { ok: false, log: `${install.log}${suffix}`.slice(-MAX_LOG_CHARACTERS) };
   }
 
-  const build = await runCommand(workspace, ["run", "build"], timeoutMs);
+  const build = await runLocalNpm(workspace, ["run", "build"], timeoutMs);
   const combinedLog = `${install.log}\n${build.log}`.slice(-MAX_LOG_CHARACTERS);
   if (build.code !== 0) {
     const suffix = build.timedOut ? "\nFrontend build timed out.\n" : "";
@@ -154,4 +241,205 @@ export async function runBuild(
   }
 
   return { ok: true, log: combinedLog, outputDirectory };
+}
+
+async function runDockerBuild(
+  workspace: string,
+  timeoutMs: number,
+  options: DockerBuildOptions,
+): Promise<BuildResult> {
+  const containerName = `build-together-${randomUUID()}`;
+  const outputDirectory = path.join(workspace, ".build-output");
+  const memory = options.memory.toLowerCase();
+  let combinedLog = "";
+
+  const createArguments = [
+    "create",
+    "--name",
+    containerName,
+    "--label",
+    BUILD_CONTAINER_LABEL,
+    "--pull",
+    "missing",
+    "--network",
+    "bridge",
+    "--cpus",
+    String(options.cpus),
+    "--memory",
+    memory,
+    "--memory-swap",
+    memory,
+    "--pids-limit",
+    String(options.pidsLimit),
+    "--read-only",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges:true",
+    "--user",
+    "1000:1000",
+    "--env",
+    "CI=true",
+    "--env",
+    "HOME=/workspace/.build-home",
+    "--env",
+    "NPM_CONFIG_CACHE=/workspace/.build-tmp/npm-cache",
+    "--env",
+    "NPM_CONFIG_GLOBALCONFIG=/workspace/.build-home/global-npmrc",
+    "--env",
+    "NPM_CONFIG_IGNORE_SCRIPTS=true",
+    "--env",
+    "NPM_CONFIG_USERCONFIG=/workspace/.build-home/.npmrc",
+    "--env",
+    "TMPDIR=/tmp",
+    "--tmpfs",
+    `/workspace:rw,exec,nosuid,nodev,size=${options.workspaceSize},uid=1000,gid=1000,mode=0700`,
+    "--tmpfs",
+    "/tmp:rw,noexec,nosuid,nodev,size=256m,uid=1000,gid=1000,mode=0700",
+    "--mount",
+    `type=bind,src=${options.hostWorkspace},dst=/input,readonly`,
+    "--entrypoint",
+    "/bin/sh",
+    options.image,
+    "-c",
+    "trap 'exit 0' TERM INT; while :; do sleep 3600; done",
+  ];
+
+  try {
+    const created = await runDocker(
+      createArguments,
+      60_000,
+      "$ docker create [isolated generated build]",
+    );
+    if (created.code !== 0) {
+      return { ok: false, log: created.log.slice(-MAX_LOG_CHARACTERS) };
+    }
+
+    const started = await runDocker(
+      ["start", containerName],
+      30_000,
+      "$ docker start [isolated generated build]",
+      containerName,
+    );
+    if (started.code !== 0) {
+      return { ok: false, log: started.log.slice(-MAX_LOG_CHARACTERS) };
+    }
+
+    const install = await runDocker(
+      [
+        "exec",
+        "--workdir",
+        "/workspace",
+        containerName,
+        "/bin/sh",
+        "-ec",
+        "cp -a /input/. /workspace/ && mkdir -p .build-home .build-tmp && npm install --ignore-scripts --no-audit --no-fund",
+      ],
+      timeoutMs,
+      "$ npm install --ignore-scripts --no-audit --no-fund",
+      containerName,
+    );
+    combinedLog = install.log;
+    if (install.code !== 0) {
+      const suffix = install.timedOut ? "\nDependency installation timed out.\n" : "";
+      return { ok: false, log: `${combinedLog}${suffix}`.slice(-MAX_LOG_CHARACTERS) };
+    }
+
+    const disconnected = await runDocker(
+      ["network", "disconnect", "bridge", containerName],
+      30_000,
+      "$ docker network disconnect [build network disabled]",
+      containerName,
+    );
+    if (disconnected.code !== 0) {
+      return {
+        ok: false,
+        log: `${combinedLog}\n${disconnected.log}`.slice(-MAX_LOG_CHARACTERS),
+      };
+    }
+
+    const build = await runDocker(
+      ["exec", "--workdir", "/workspace", containerName, "npm", "run", "build"],
+      timeoutMs,
+      "$ npm run build",
+      containerName,
+    );
+    combinedLog = `${combinedLog}\n${build.log}`.slice(-MAX_LOG_CHARACTERS);
+    if (build.code !== 0) {
+      const suffix = build.timedOut ? "\nFrontend build timed out.\n" : "";
+      return { ok: false, log: `${combinedLog}${suffix}`.slice(-MAX_LOG_CHARACTERS) };
+    }
+
+    const validation = await runDocker(
+      [
+        "exec",
+        containerName,
+        "/bin/sh",
+        "-ec",
+        "test -f /workspace/dist/index.html && du -sb /workspace/dist | cut -f1",
+      ],
+      30_000,
+      "$ validate generated release",
+      containerName,
+    );
+    const releaseBytes = Number.parseInt(validation.stdout.trim(), 10);
+    if (
+      validation.code !== 0 ||
+      !Number.isFinite(releaseBytes) ||
+      releaseBytes > options.maxReleaseBytes
+    ) {
+      return {
+        ok: false,
+        log: `${combinedLog}\nBuild output is missing or exceeds the ${options.maxReleaseBytes}-byte release limit.`,
+      };
+    }
+
+    await rm(outputDirectory, { recursive: true, force: true });
+    await mkdir(outputDirectory, { recursive: true });
+    const copied = await runDocker(
+      ["cp", `${containerName}:/workspace/dist/.`, outputDirectory],
+      60_000,
+      "$ copy validated release",
+      containerName,
+    );
+    if (copied.code !== 0) {
+      return {
+        ok: false,
+        log: `${combinedLog}\n${copied.log}`.slice(-MAX_LOG_CHARACTERS),
+      };
+    }
+
+    return { ok: true, log: combinedLog, outputDirectory };
+  } finally {
+    await forceRemoveContainer(containerName);
+  }
+}
+
+export async function cleanupStaleBuildContainers(): Promise<void> {
+  const listed = await runDocker(
+    ["ps", "-aq", "--filter", `label=${BUILD_CONTAINER_LABEL}`],
+    30_000,
+    "$ find stale generated-build containers",
+  );
+  if (listed.code !== 0) throw new Error(listed.log);
+
+  const identifiers = listed.stdout.split(/\s+/).filter(Boolean);
+  if (identifiers.length === 0) return;
+
+  const removed = await runDocker(
+    ["rm", "-f", ...identifiers],
+    60_000,
+    "$ remove stale generated-build containers",
+  );
+  if (removed.code !== 0) throw new Error(removed.log);
+}
+
+export async function runBuild(
+  workspace: string,
+  timeoutMs: number,
+  dockerOptions?: DockerBuildOptions,
+): Promise<BuildResult> {
+  return dockerOptions
+    ? runDockerBuild(workspace, timeoutMs, dockerOptions)
+    : runLocalBuild(workspace, timeoutMs);
 }
