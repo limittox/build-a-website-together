@@ -59,7 +59,10 @@ async function start(): Promise<void> {
   const controlServer = createServer(
     createControlServer({ config, store, runner, events }),
   );
-  const siteServer = createServer(createSiteServer(paths));
+  const siteServer = createServer(createSiteServer(paths, {
+    historyDomain: config.historyDomain,
+    secureHistoryCookie: new URL(config.historySiteUrl).protocol === "https:",
+  }));
 
   await Promise.all([
     listen(controlServer, config.controlPort),
