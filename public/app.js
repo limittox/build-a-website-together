@@ -88,7 +88,11 @@ function renderHistory(items) {
   const focusedReleaseId = activeItem && historyList.contains(activeItem)
     ? activeItem.dataset.releaseId
     : undefined;
+  const focusedIndex = focusedReleaseId
+    ? Array.from(historyList.children).indexOf(activeItem)
+    : -1;
   let focusTarget;
+  const availableRows = [];
   historyList.replaceChildren();
   historyEmpty.textContent = "Published generations will appear here.";
   historyEmpty.hidden = items.length > 0;
@@ -111,15 +115,16 @@ function renderHistory(items) {
         enterHistoryPreview(historyItem);
       });
       if (historyItem.releaseId === focusedReleaseId) focusTarget = item;
+      availableRows.push({ index: historyList.children.length, item });
     }
 
     const marker = document.createElement("span");
     marker.className = "history-marker";
-    marker.dataset.status = historyItem.current
-      ? "live"
-      : historyItem.available
-        ? historyItem.status
-        : "expired";
+    marker.dataset.status = !historyItem.available
+      ? "expired"
+      : historyItem.current
+        ? "live"
+        : historyItem.status;
     marker.setAttribute("aria-hidden", "true");
 
     const body = document.createElement("div");
@@ -130,11 +135,11 @@ function renderHistory(items) {
     const meta = document.createElement("div");
     meta.className = "history-meta";
     const status = document.createElement("span");
-    status.textContent = historyItem.current
-      ? "Live"
-      : historyItem.available
-        ? statusLabel(historyItem.status)
-        : "Expired";
+    status.textContent = !historyItem.available
+      ? "Expired"
+      : historyItem.current
+        ? "Live"
+        : statusLabel(historyItem.status);
     const time = document.createElement("time");
     time.className = "history-time";
     time.dateTime = historyItem.publishedAt;
@@ -151,6 +156,11 @@ function renderHistory(items) {
     historyList.append(item);
   }
 
+  if (!focusTarget && focusedReleaseId) {
+    focusTarget = availableRows.find((row) => row.index >= focusedIndex)?.item ??
+      [...availableRows].reverse().find((row) => row.index < focusedIndex)?.item ??
+      historyClose;
+  }
   focusTarget?.focus();
 }
 

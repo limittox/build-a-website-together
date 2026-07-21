@@ -105,6 +105,7 @@ Interrupted `running` jobs return to the queue when the server restarts.
 GET  /health          process health and agent mode
 GET  /api/config      browser-safe configuration
 GET  /api/state       current release and recent jobs
+GET  /api/history     published generation metadata and artifact availability
 POST /api/prompts     enqueue { "prompt": "..." }
 GET  /api/events      server-sent queue/release events
 ```
@@ -116,10 +117,11 @@ The generated-site origin exposes only files from the current immutable release.
 ```powershell
 npm run typecheck
 npm run build
+npm run smoke:history
 npm run smoke
 ```
 
-The smoke run starts isolated local servers, queues two simultaneous prompts, verifies non-overlapping FIFO execution, checks a successful release, publishes a deliberate failure, and then repairs it through another prompt.
+The history smoke run checks archive selection, cookie isolation, expiry, pruning, and preview UI state. The main smoke run starts isolated local servers, queues two simultaneous prompts, verifies non-overlapping FIFO execution, checks a successful release, publishes a deliberate failure, and then repairs it through another prompt.
 
 ## Production boundary
 

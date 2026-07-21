@@ -11,27 +11,40 @@ interface ReleasePointer {
 export interface SiteServerOptions {
   historyDomain: string;
   secureHistoryCookie: boolean;
+  beforeSendFile?: (target: string) => Promise<void>;
 }
 
-const ARCHIVE_COOKIE = "archive_release";
+const SECURE_ARCHIVE_COOKIE = "__Host-archive_release";
+const DEVELOPMENT_ARCHIVE_COOKIE = "archive_release_dev";
 
-function cookieValue(request: Request, name: string): string | undefined {
+function archiveCookieName(secure: boolean): string {
+  return secure ? SECURE_ARCHIVE_COOKIE : DEVELOPMENT_ARCHIVE_COOKIE;
+}
+
+function cookieValue(
+  request: Request,
+  name: string,
+): { value?: string; valid: boolean } {
+  const matches: string[] = [];
   for (const part of (request.headers.cookie || "").split(";")) {
     const separator = part.indexOf("=");
     if (separator < 0) continue;
     if (part.slice(0, separator).trim() !== name) continue;
     try {
-      return decodeURIComponent(part.slice(separator + 1).trim());
+      matches.push(decodeURIComponent(part.slice(separator + 1).trim()));
     } catch {
-      return undefined;
+      return { valid: false };
     }
   }
-  return undefined;
+  if (matches.length > 1) return { valid: false };
+  return matches.length === 1
+    ? { value: matches[0]!, valid: true }
+    : { valid: true };
 }
 
 function archiveCookie(releaseId: string, secure: boolean): string {
   return [
-    `${ARCHIVE_COOKIE}=${encodeURIComponent(releaseId)}`,
+    `${archiveCookieName(secure)}=${encodeURIComponent(releaseId)}`,
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
@@ -91,7 +104,7 @@ async function archiveReleaseDirectory(
 function archiveUnavailable(response: Response, options: SiteServerOptions): void {
   response.setHeader(
     "Set-Cookie",
-    `${ARCHIVE_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${
+    `${archiveCookieName(options.secureHistoryCookie)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${
       options.secureHistoryCookie ? "; Secure" : ""
     }`,
   );
@@ -113,11 +126,27 @@ export function createSiteServer(
     try {
       const isArchiveHost = request.hostname.toLowerCase() ===
         options.historyDomain.toLowerCase();
-      const requestedRelease = typeof request.query.release === "string"
+      const isArchiveEntryNavigation = isArchiveHost &&
+        (request.method === "GET" || request.method === "HEAD") &&
+        request.path === "/";
+      const hasReleaseQuery = Object.prototype.hasOwnProperty.call(
+        request.query,
+        "release",
+      );
+      const requestedRelease = isArchiveEntryNavigation && hasReleaseQuery &&
+          typeof request.query.release === "string"
         ? request.query.release
         : undefined;
-      const selectedRelease = requestedRelease ??
-        cookieValue(request, ARCHIVE_COOKIE);
+      const cookie = cookieValue(
+        request,
+        archiveCookieName(options.secureHistoryCookie),
+      );
+      if (isArchiveHost && (!cookie.valid ||
+        (isArchiveEntryNavigation && hasReleaseQuery && !requestedRelease))) {
+        archiveUnavailable(response, options);
+        return;
+      }
+      const selectedRelease = requestedRelease ?? cookie.value;
       const releaseDirectory = isArchiveHost
         ? await archiveReleaseDirectory(paths, selectedRelease)
         : await currentReleaseDirectory(paths);
@@ -126,7 +155,7 @@ export function createSiteServer(
         return;
       }
 
-      if (isArchiveHost && requestedRelease) {
+      if (requestedRelease) {
         response.setHeader(
           "Set-Cookie",
           archiveCookie(requestedRelease, options.secureHistoryCookie),
@@ -142,16 +171,31 @@ export function createSiteServer(
         ? requested
         : (await isSafeFile(releaseDirectory, indexFile) ? indexFile : undefined);
       if (!safeTarget) {
+        if (isArchiveHost) {
+          archiveUnavailable(response, options);
+          return;
+        }
         throw new Error("The current release does not contain a safe index.html file.");
       }
 
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+      await options.beforeSendFile?.(safeTarget);
       response.sendFile(path.relative(releaseDirectory, safeTarget), {
         root: releaseDirectory,
         dotfiles: "allow",
       }, (error) => {
-        if (error) next(error);
+        if (!error) return;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (
+          isArchiveHost &&
+          !response.headersSent &&
+          (code === "ENOENT" || code === "ENOTDIR")
+        ) {
+          archiveUnavailable(response, options);
+          return;
+        }
+        next(error);
       });
     } catch (error) {
       next(error);

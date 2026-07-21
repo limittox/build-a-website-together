@@ -56,7 +56,10 @@ export class ReleaseCatalog {
   }
 
   async availableIds(): Promise<Set<string>> {
-    return new Set((await this.list()).map((release) => release.id));
+    const entries = await readdir(this.#paths.releases, { withFileTypes: true });
+    return new Set(entries
+      .filter((entry) => entry.isDirectory() && isReleaseId(entry.name))
+      .map((entry) => entry.name));
   }
 
   async prune(
