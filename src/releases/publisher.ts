@@ -3,14 +3,16 @@ import {
   access,
   cp,
   mkdir,
-  readdir,
   rename,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
 import type { BuildResult, PublishResult } from "../types.js";
+import {
+  type ReleaseRetentionLimits,
+  ReleaseCatalog,
+} from "./release-catalog.js";
 import type { RuntimePaths } from "../runtime/paths.js";
 
 function escapeHtml(value: string): string {
@@ -63,11 +65,17 @@ function errorPage(log: string): string {
 
 export class Publisher {
   readonly #paths: RuntimePaths;
-  readonly #maxReleases: number;
+  readonly #catalog: ReleaseCatalog;
+  readonly #retention: ReleaseRetentionLimits;
 
-  constructor(paths: RuntimePaths, maxReleases = 25) {
+  constructor(
+    paths: RuntimePaths,
+    catalog: ReleaseCatalog,
+    retention: ReleaseRetentionLimits,
+  ) {
     this.#paths = paths;
-    this.#maxReleases = maxReleases;
+    this.#catalog = catalog;
+    this.#retention = retention;
   }
 
   async publish(
@@ -99,39 +107,11 @@ export class Publisher {
     );
     await rename(temporaryPointer, this.#paths.currentReleaseFile);
 
-    await this.#pruneOldReleases(releaseId).catch((error: unknown) => {
+    await this.#catalog.prune(releaseId, this.#retention).catch((error: unknown) => {
       console.warn("Could not prune old releases:", error);
     });
 
     return { releaseId, publishedError: !buildResult.ok };
-  }
-
-  async #pruneOldReleases(currentReleaseId: string): Promise<void> {
-    const entries = await readdir(this.#paths.releases, { withFileTypes: true });
-    const releases = await Promise.all(
-      entries
-        .filter((entry) => entry.isDirectory())
-        .map(async (entry) => ({
-          id: entry.name,
-          modifiedAt: (await stat(path.join(this.#paths.releases, entry.name))).mtimeMs,
-        })),
-    );
-    releases.sort((left, right) => right.modifiedAt - left.modifiedAt);
-
-    const keep = new Set(["initial", currentReleaseId]);
-    for (const release of releases) {
-      if (keep.size >= this.#maxReleases) break;
-      keep.add(release.id);
-    }
-
-    await Promise.all(
-      releases
-        .filter((release) => !keep.has(release.id))
-        .map((release) => rm(
-          path.join(this.#paths.releases, release.id),
-          { recursive: true, force: true },
-        )),
-    );
   }
 
   async #promoteSource(workspace: string): Promise<void> {

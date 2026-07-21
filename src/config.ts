@@ -27,6 +27,9 @@ export interface AppConfig {
   buildWorkspaceSize: string;
   maxReleaseBytes: number;
   maxReleases: number;
+  historySiteUrl: string;
+  historyDomain: string;
+  maxReleaseStorageBytes: number;
   trustProxyHops: number;
 }
 
@@ -93,6 +96,17 @@ export function loadConfig(): AppConfig {
   const key = process.env.OPENROUTER_API_KEY?.trim();
   const selectedBuildRunner = buildRunner();
   const hostRuntimeSetting = process.env.BUILD_HOST_RUNTIME_DIR?.trim();
+  const historySiteUrl = process.env.HISTORY_SITE_URL?.trim() ||
+    `http://history.localhost:${sitePort}`;
+  const parsedHistoryUrl = new URL(historySiteUrl);
+  if (!new Set(["http:", "https:"]).has(parsedHistoryUrl.protocol)) {
+    throw new Error("HISTORY_SITE_URL must use http or https.");
+  }
+  const historyDomain = process.env.HISTORY_DOMAIN?.trim().toLowerCase() ||
+    parsedHistoryUrl.hostname.toLowerCase();
+  if (!/^[a-z0-9.-]+$/.test(historyDomain)) {
+    throw new Error("HISTORY_DOMAIN must be a hostname.");
+  }
   if (selectedBuildRunner === "docker" && !hostRuntimeSetting) {
     throw new Error("BUILD_HOST_RUNTIME_DIR is required when BUILD_RUNNER=docker.");
   }
@@ -123,7 +137,13 @@ export function loadConfig(): AppConfig {
     buildDockerPidsLimit: positiveInteger("BUILD_DOCKER_PIDS_LIMIT", 256),
     buildWorkspaceSize: dockerSize("BUILD_WORKSPACE_SIZE", "1g"),
     maxReleaseBytes: positiveInteger("MAX_RELEASE_BYTES", 100_000_000),
-    maxReleases: positiveInteger("MAX_RELEASES", 25),
+    historySiteUrl,
+    historyDomain,
+    maxReleases: positiveInteger("MAX_RELEASES", 100),
+    maxReleaseStorageBytes: positiveInteger(
+      "MAX_RELEASE_STORAGE_BYTES",
+      5_000_000_000,
+    ),
     trustProxyHops: nonNegativeInteger("TRUST_PROXY_HOPS", 0),
   };
 }
