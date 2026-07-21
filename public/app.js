@@ -11,11 +11,17 @@ const historyClose = document.querySelector("#history-close");
 const historyPanel = document.querySelector("#history-panel");
 const historyList = document.querySelector("#history-list");
 const historyEmpty = document.querySelector("#history-empty");
+const previewBanner = document.querySelector("#preview-banner");
+const previewDescription = document.querySelector("#preview-description");
+const backToLive = document.querySelector("#back-to-live");
 
 let config;
 let currentReleaseId;
 let eventSource;
 let refreshPromise;
+let historyResponse;
+let previewedItem;
+let submitting = false;
 
 function shortPrompt(prompt, maximum = 74) {
   return prompt.length > maximum ? `${prompt.slice(0, maximum - 1)}…` : prompt;
@@ -42,37 +48,115 @@ function setConnectionState(state) {
   statusDot.dataset.state = state;
 }
 
-function renderHistory(jobs) {
-  historyList.replaceChildren();
-  const recent = [...jobs].reverse();
-  historyEmpty.hidden = recent.length > 0;
+function syncComposer() {
+  const disabled = submitting || Boolean(previewedItem);
+  input.disabled = Boolean(previewedItem);
+  submitButton.disabled = disabled;
+  if (previewedItem) {
+    formMessage.textContent = "Return to live before prompting a new change.";
+  }
+}
 
-  for (const job of recent) {
-    const item = document.createElement("article");
+function enterHistoryPreview(item) {
+  if (!historyResponse || !item.available) return;
+  previewedItem = item;
+  const url = new URL(historyResponse.historySiteUrl);
+  url.searchParams.set("release", item.releaseId);
+  frame.src = url.toString();
+  previewDescription.textContent =
+    `${formatTime(item.publishedAt)} · ${shortPrompt(item.prompt, 90)}`;
+  previewBanner.hidden = false;
+  renderHistory(historyResponse.items);
+  syncComposer();
+}
+
+function exitHistoryPreview() {
+  previewedItem = undefined;
+  previewBanner.hidden = true;
+  const siteUrl = new URL(config.publicSiteUrl);
+  siteUrl.searchParams.set("release", currentReleaseId);
+  frame.src = siteUrl.toString();
+  formMessage.textContent = "Every build goes live automatically.";
+  if (historyResponse) renderHistory(historyResponse.items);
+  syncComposer();
+}
+
+function renderHistory(items) {
+  historyList.replaceChildren();
+  historyEmpty.textContent = "Published generations will appear here.";
+  historyEmpty.hidden = items.length > 0;
+
+  for (const historyItem of items) {
+    const item = document.createElement(historyItem.available ? "button" : "article");
     item.className = "history-item";
+    item.classList.toggle("is-expired", !historyItem.available);
+    item.classList.toggle("is-current", historyItem.current);
+    item.classList.toggle("is-selected", previewedItem?.releaseId === historyItem.releaseId);
+    if (historyItem.available) {
+      item.type = "button";
+      item.setAttribute(
+        "aria-pressed",
+        String(previewedItem?.releaseId === historyItem.releaseId),
+      );
+      item.addEventListener("click", () => {
+        setHistoryOpen(false);
+        enterHistoryPreview(historyItem);
+      });
+    }
 
     const marker = document.createElement("span");
     marker.className = "history-marker";
-    marker.dataset.status = job.status;
+    marker.dataset.status = historyItem.current
+      ? "live"
+      : historyItem.available
+        ? historyItem.status
+        : "expired";
     marker.setAttribute("aria-hidden", "true");
 
     const body = document.createElement("div");
     const prompt = document.createElement("p");
     prompt.className = "history-prompt";
-    prompt.textContent = job.prompt;
+    prompt.textContent = historyItem.prompt;
 
     const meta = document.createElement("div");
     meta.className = "history-meta";
     const status = document.createElement("span");
-    status.textContent = statusLabel(job.status);
+    status.textContent = historyItem.current
+      ? "Live"
+      : historyItem.available
+        ? statusLabel(historyItem.status)
+        : "Expired";
     const time = document.createElement("time");
-    time.dateTime = job.finishedAt || job.startedAt || job.createdAt;
+    time.className = "history-time";
+    time.dateTime = historyItem.publishedAt;
     time.textContent = formatTime(time.dateTime);
     meta.append(status, time);
+    if (historyItem.available) {
+      const action = document.createElement("span");
+      action.className = "history-action";
+      action.textContent = "View";
+      meta.append(action);
+    }
     body.append(prompt, meta);
     item.append(marker, body);
     historyList.append(item);
   }
+}
+
+async function refreshHistory() {
+  const response = await fetch("/api/history", { cache: "no-store" });
+  if (!response.ok) throw new Error("History is temporarily unavailable.");
+  historyResponse = await response.json();
+  renderHistory(historyResponse.items);
+}
+
+function showHistoryError(error) {
+  historyResponse = undefined;
+  historyList.replaceChildren();
+  historyEmpty.hidden = false;
+  historyEmpty.textContent = error instanceof Error
+    ? error.message
+    : "History is temporarily unavailable.";
 }
 
 function renderState(state) {
@@ -93,13 +177,13 @@ function renderState(state) {
     setConnectionState("ready");
   }
 
-  renderHistory(state.jobs);
-
   if (config && state.currentReleaseId !== currentReleaseId) {
     currentReleaseId = state.currentReleaseId;
-    const siteUrl = new URL(config.publicSiteUrl);
-    siteUrl.searchParams.set("release", currentReleaseId);
-    frame.src = siteUrl.toString();
+    if (!previewedItem) {
+      const siteUrl = new URL(config.publicSiteUrl);
+      siteUrl.searchParams.set("release", currentReleaseId);
+      frame.src = siteUrl.toString();
+    }
   }
 }
 
@@ -132,6 +216,7 @@ historyToggle.addEventListener("click", () => {
   setHistoryOpen(!historyPanel.classList.contains("is-open"));
 });
 historyClose.addEventListener("click", () => setHistoryOpen(false));
+backToLive.addEventListener("click", exitHistoryPreview);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && historyPanel.classList.contains("is-open")) {
     setHistoryOpen(false);
@@ -152,7 +237,8 @@ form.addEventListener("submit", async (event) => {
   const prompt = input.value.trim();
   if (!prompt) return;
 
-  submitButton.disabled = true;
+  submitting = true;
+  syncComposer();
   formMessage.textContent = "Adding your change to the shared queue…";
   try {
     const response = await fetch("/api/prompts", {
@@ -173,7 +259,8 @@ form.addEventListener("submit", async (event) => {
   } catch (error) {
     formMessage.textContent = error instanceof Error ? error.message : String(error);
   } finally {
-    submitButton.disabled = false;
+    submitting = false;
+    syncComposer();
   }
 });
 
@@ -184,9 +271,13 @@ async function start() {
     config = await configResponse.json();
     input.maxLength = config.maxPromptLength;
     await refreshState();
+    await refreshHistory().catch(showHistoryError);
 
     eventSource = new EventSource("/api/events");
-    eventSource.addEventListener("state_changed", () => void refreshState());
+    eventSource.addEventListener("state_changed", () => {
+      void refreshState();
+      void refreshHistory().catch(showHistoryError);
+    });
     eventSource.onopen = () => {
       void refreshState();
     };
