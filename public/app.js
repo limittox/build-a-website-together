@@ -68,6 +68,7 @@ function enterHistoryPreview(item) {
   previewBanner.hidden = false;
   renderHistory(historyResponse.items);
   syncComposer();
+  backToLive.focus();
 }
 
 function exitHistoryPreview() {
@@ -79,9 +80,15 @@ function exitHistoryPreview() {
   formMessage.textContent = "Every build goes live automatically.";
   if (historyResponse) renderHistory(historyResponse.items);
   syncComposer();
+  input.focus();
 }
 
 function renderHistory(items) {
+  const activeItem = document.activeElement?.closest?.(".history-item");
+  const focusedReleaseId = activeItem && historyList.contains(activeItem)
+    ? activeItem.dataset.releaseId
+    : undefined;
+  let focusTarget;
   historyList.replaceChildren();
   historyEmpty.textContent = "Published generations will appear here.";
   historyEmpty.hidden = items.length > 0;
@@ -89,6 +96,7 @@ function renderHistory(items) {
   for (const historyItem of items) {
     const item = document.createElement(historyItem.available ? "button" : "article");
     item.className = "history-item";
+    item.dataset.releaseId = historyItem.releaseId;
     item.classList.toggle("is-expired", !historyItem.available);
     item.classList.toggle("is-current", historyItem.current);
     item.classList.toggle("is-selected", previewedItem?.releaseId === historyItem.releaseId);
@@ -102,6 +110,7 @@ function renderHistory(items) {
         setHistoryOpen(false);
         enterHistoryPreview(historyItem);
       });
+      if (historyItem.releaseId === focusedReleaseId) focusTarget = item;
     }
 
     const marker = document.createElement("span");
@@ -141,6 +150,8 @@ function renderHistory(items) {
     item.append(marker, body);
     historyList.append(item);
   }
+
+  focusTarget?.focus();
 }
 
 async function refreshHistory() {
