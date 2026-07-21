@@ -5,6 +5,7 @@ param(
   [string]$IdentityFile = "$HOME\.ssh\ovh_build_together",
   [string]$ControlDomain = "build.yathuarul.xyz",
   [string]$LiveDomain = "live.yathuarul.xyz",
+  [string]$HistoryDomain = "history.yathuarul.xyz",
   [string]$AppEnvFile = ""
 )
 
@@ -14,7 +15,7 @@ if (-not $AppEnvFile) {
   $AppEnvFile = Join-Path $projectRoot ".env"
 }
 
-foreach ($value in @($VpsHost, $SshUser, $ControlDomain, $LiveDomain)) {
+foreach ($value in @($VpsHost, $SshUser, $ControlDomain, $LiveDomain, $HistoryDomain)) {
   if ($value -notmatch '^[a-zA-Z0-9.-]+$') {
     throw "Deployment values may contain only letters, numbers, dots, and hyphens."
   }
@@ -57,7 +58,8 @@ set -euo pipefail
 
 control_domain="$1"
 live_domain="$2"
-ssh_user="$3"
+history_domain="$3"
+ssh_user="$4"
 archive="/home/${ssh_user}/build-together-release.tar.gz"
 uploaded_env="/home/${ssh_user}/.build-together-app.env"
 app_root="/opt/build-a-website-together"
@@ -99,6 +101,7 @@ APP_ENV_FILE=${configuration_root}/app.env
 DOCKER_GID=${docker_gid}
 CONTROL_DOMAIN=${control_domain}
 LIVE_DOMAIN=${live_domain}
+HISTORY_DOMAIN=${history_domain}
 EOF
 sudo chmod 600 "${configuration_root}/compose.env"
 
@@ -131,8 +134,9 @@ fi
 
 ready=0
 for attempt in $(seq 1 60); do
-  if curl --fail --silent --show-error "https://${control_domain}/health" >/dev/null \
-    && curl --fail --silent --show-error "https://${live_domain}/" >/dev/null; then
+  if curl --fail --silent "https://${control_domain}/health" >/dev/null \
+    && curl --fail --silent "https://${live_domain}/" >/dev/null \
+    && curl --fail --silent "https://${history_domain}/?release=initial" >/dev/null; then
     ready=1
     break
   fi
@@ -154,7 +158,7 @@ rm -f "${archive}" "${uploaded_env}"
 echo "Deployment is healthy."
 '@
 
-  $invocation = "bash -s -- '$ControlDomain' '$LiveDomain' '$SshUser'"
+  $invocation = "bash -s -- '$ControlDomain' '$LiveDomain' '$HistoryDomain' '$SshUser'"
   $remoteScript | & ssh -i $IdentityFile -o BatchMode=yes $remote $invocation
   if ($LASTEXITCODE -ne 0) {
     throw "The VPS deployment did not become healthy."
@@ -162,6 +166,7 @@ echo "Deployment is healthy."
 
   Write-Host "Control plane: https://$ControlDomain"
   Write-Host "Generated site: https://$LiveDomain"
+  Write-Host "Generation archive: https://$HistoryDomain"
 } finally {
   Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
 }

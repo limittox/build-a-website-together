@@ -93,7 +93,10 @@ Interrupted `running` jobs return to the queue when the server restarts.
 | `BUILD_DOCKER_PIDS_LIMIT` | `256` | Process limit for generated builds |
 | `BUILD_WORKSPACE_SIZE` | `1g` | Size limit for the generated-build tmpfs |
 | `MAX_RELEASE_BYTES` | `100000000` | Maximum published static bundle size |
-| `MAX_RELEASES` | `25` | Number of immutable releases retained on disk |
+| `MAX_RELEASES` | `100` | Maximum immutable releases retained on disk |
+| `MAX_RELEASE_STORAGE_BYTES` | `5000000000` | Maximum aggregate bytes retained by immutable releases |
+| `HISTORY_SITE_URL` | `http://history.localhost:4173` | Browser-visible immutable-generation archive origin |
+| `HISTORY_DOMAIN` | `history.localhost` | Hostname that selects immutable-generation archive serving |
 | `TRUST_PROXY_HOPS` | `0` | Trusted reverse-proxy hops for per-IP throttling |
 
 ## HTTP surface
@@ -106,7 +109,7 @@ POST /api/prompts     enqueue { "prompt": "..." }
 GET  /api/events      server-sent queue/release events
 ```
 
-The generated-site origin exposes only files from the current immutable release.
+The generated-site origin exposes only files from the current immutable release. The archive origin exposes selected retained releases; its host-only cookie pins each selected release for root-relative assets until the selection expires or is cleared.
 
 ## Verify the MVP
 
@@ -131,9 +134,12 @@ The clean production scaling path is to replace the JSON `JobStore` with Postgre
 The production configuration serves:
 
 - `https://build.yathuarul.xyz` as the permanent prompt and queue interface;
-- `https://live.yathuarul.xyz` as the mutable generated site.
+- `https://live.yathuarul.xyz` as the mutable generated site;
+- `https://history.yathuarul.xyz` as the interactive, view-only generation archive.
 
-Both DNS `A` records must point to `139.99.155.137`. Keep the OpenRouter settings in the repository-root `.env`; that file is transferred directly to `/etc/build-a-website-together/app.env` and is never included in Git or the application image.
+In Porkbun, add an `A` record named `history` pointing to `139.99.155.137`; the existing `build` and `live` records must also point to that address. Keep the OpenRouter settings in the repository-root `.env`; that file is transferred directly to `/etc/build-a-website-together/app.env` and is never included in Git or the application image.
+
+Selecting a generation previews it in the archive origin while keeping the prompt control plane intact. Previews are interactive but view-only: prompting stays disabled until **Back to live** returns the frame to the mutable site. Archive artifacts expire once the retained release set exceeds either 100 releases or 5 GB.
 
 From PowerShell on the deployment machine:
 
@@ -141,4 +147,4 @@ From PowerShell on the deployment machine:
 .\scripts\deploy-vps.ps1
 ```
 
-The script installs Docker and the firewall packages when needed, preserves runtime data across deployments, builds the application image, starts Caddy with automatic HTTPS, waits for the health endpoint, and retains the five latest application-source deployments. Generated-site releases have their own bounded retention inside `runtime/`.
+The script installs Docker and the firewall packages when needed, preserves runtime data across deployments, builds the application image, starts Caddy with automatic HTTPS, and verifies HTTPS for the control, live, and archive origins (including `?release=initial`). It retains the five latest application-source deployments. Generated-site releases have their own bounded retention inside `runtime/`.

@@ -18,6 +18,8 @@ services:
       CONTROL_PORT: "3000"
       SITE_PORT: "4173"
       PUBLIC_SITE_URL: "https://${LIVE_DOMAIN}"
+      HISTORY_SITE_URL: "https://${HISTORY_DOMAIN}"
+      HISTORY_DOMAIN: "${HISTORY_DOMAIN}"
       RUNTIME_DIR: /app/runtime
       BUILD_RUNNER: docker
       BUILD_HOST_RUNTIME_DIR: "${HOST_RUNTIME_DIR}"
@@ -27,7 +29,8 @@ services:
       BUILD_DOCKER_PIDS_LIMIT: "256"
       BUILD_WORKSPACE_SIZE: 1g
       MAX_RELEASE_BYTES: "100000000"
-      MAX_RELEASES: "25"
+      MAX_RELEASES: "100"
+      MAX_RELEASE_STORAGE_BYTES: "5000000000"
       TRUST_PROXY_HOPS: "1"
       DOCKER_CONFIG: /tmp/.docker
     volumes:
@@ -71,6 +74,7 @@ services:
     environment:
       CONTROL_DOMAIN: "${CONTROL_DOMAIN}"
       LIVE_DOMAIN: "${LIVE_DOMAIN}"
+      HISTORY_DOMAIN: "${HISTORY_DOMAIN}"
     ports:
       - "80:80"
       - "443:443"
