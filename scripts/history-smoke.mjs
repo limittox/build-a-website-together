@@ -64,6 +64,7 @@ function fetchWithHost(origin, requestPath, host, cookie) {
 }
 
 let server;
+let urlArchiveServer;
 try {
   await writeRelease("initial", "initial");
   await writeRelease("release-old", "old");
@@ -112,6 +113,21 @@ try {
   assert.ok(cookie, "Archive selection should set an archive_release cookie.");
   const cookieHeader = cookie.split(";", 1)[0];
 
+  urlArchiveServer = createServer(createSiteServer(paths, {
+    historyDomain: "127.0.0.1",
+    secureHistoryCookie: false,
+  }));
+  const urlArchivePort = await listen(urlArchiveServer);
+  const urlArchiveResponse = await fetch(
+    `http://127.0.0.1:${urlArchivePort}/?release=release-old`,
+  );
+  assert.equal(urlArchiveResponse.status, 200);
+  assert.match(await urlArchiveResponse.text(), /old index/);
+  assert.match(
+    urlArchiveResponse.headers.get("set-cookie") || "",
+    /^archive_release=release-old;/,
+  );
+
   const assetResponse = await fetchWithHost(
     origin,
     "/assets/app.js",
@@ -143,6 +159,7 @@ try {
   assert.match(expiredResponse.headers["set-cookie"]?.[0] || "", /Max-Age=0/);
   console.log("✓ invalid and expired archive selections return 404");
 } finally {
+  if (urlArchiveServer) await close(urlArchiveServer);
   if (server) await close(server);
   await rm(runtimeDirectory, { recursive: true, force: true });
 }
