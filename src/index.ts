@@ -57,7 +57,7 @@ async function start(): Promise<void> {
   });
 
   const controlServer = createServer(
-    createControlServer({ config, store, runner, events }),
+    createControlServer({ config, store, runner, catalog, events }),
   );
   const siteServer = createServer(createSiteServer(paths, {
     historyDomain: config.historyDomain,

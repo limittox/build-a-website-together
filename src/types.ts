@@ -55,3 +55,19 @@ export interface PublishResult {
 export interface StateChangedEvent {
   type: "state_changed";
 }
+
+export interface ReleaseHistoryItem {
+  jobId: string;
+  releaseId: string;
+  prompt: string;
+  status: "published" | "published_error";
+  publishedAt: string;
+  available: boolean;
+  current: boolean;
+}
+
+export interface ReleaseHistoryResponse {
+  currentReleaseId: string;
+  historySiteUrl: string;
+  items: ReleaseHistoryItem[];
+}
