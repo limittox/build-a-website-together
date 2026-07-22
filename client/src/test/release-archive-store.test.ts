@@ -74,6 +74,20 @@ describe("ReleaseArchiveStore", () => {
     expect(await store.read(releaseId)).toEqual(written);
   });
 
+  it("counts title bounds by Unicode code points", async () => {
+    const { store, releaseId } = await storeForRelease();
+    const titleAtLimit = "🙂".repeat(80);
+
+    await expect(store.writeInitial(releaseId, {
+      ...metadata,
+      title: titleAtLimit,
+    })).resolves.toMatchObject({ title: titleAtLimit });
+    await expect(store.writeInitial(releaseId, {
+      ...metadata,
+      title: "🙂".repeat(81),
+    })).rejects.toThrow("manifest metadata is invalid");
+  });
+
   it("does not select a release if initial manifest persistence fails", async () => {
     const directory = await temporaryDirectory("publisher-manifest-failure-");
     const paths = runtimePaths(directory);

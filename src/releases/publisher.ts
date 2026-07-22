@@ -7,6 +7,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import process from "node:process";
 import path from "node:path";
 import type { BuildResult, PublishResult } from "../types.js";
 import {
@@ -119,7 +120,7 @@ export class Publisher {
       publishedAt: metadata.publishedAt,
     });
 
-    const temporaryPointer = `${this.#paths.currentReleaseFile}.tmp`;
+    const temporaryPointer = `${this.#paths.currentReleaseFile}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(
       temporaryPointer,
       `${JSON.stringify({ releaseId }, null, 2)}\n`,

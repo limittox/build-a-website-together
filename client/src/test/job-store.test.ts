@@ -3,7 +3,23 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { renameCalls } = vi.hoisted(() => ({
+  renameCalls: [] as Array<[string, string]>,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...original,
+    rename: async (...args: Parameters<typeof original.rename>) => {
+      renameCalls.push([String(args[0]), String(args[1])]);
+      return original.rename(...args);
+    },
+  };
+});
+
 import { Publisher } from "../../../src/releases/publisher";
 import { ReleaseArchiveStore } from "../../../src/releases/release-archive-store";
 import { ReleaseCatalog } from "../../../src/releases/release-catalog";
@@ -221,6 +237,7 @@ describe("JobStore durable release revisions", () => {
   });
 
   it("uses collision-resistant release IDs when a recovered job publishes again", async () => {
+    renameCalls.splice(0);
     const directory = await temporaryDirectory("publisher-recovery-");
     const paths = {
       root: directory,
@@ -263,6 +280,14 @@ describe("JobStore durable release revisions", () => {
     });
 
     expect(first.releaseId).not.toBe(second.releaseId);
+    const pointerTemporaryFiles = renameCalls
+      .filter(([, target]) => target === paths.currentReleaseFile)
+      .map(([source]) => source);
+    expect(pointerTemporaryFiles).toHaveLength(2);
+    expect(new Set(pointerTemporaryFiles).size).toBe(2);
+    expect(pointerTemporaryFiles.every((source) => source.startsWith(
+      `${paths.currentReleaseFile}.tmp-${process.pid}-`,
+    ))).toBe(true);
     expect(JSON.parse(await readFile(paths.currentReleaseFile, "utf8")))
       .toEqual({ releaseId: second.releaseId });
     expect(await readFile(

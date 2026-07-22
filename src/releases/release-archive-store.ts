@@ -67,7 +67,9 @@ interface ArchivePaths {
 }
 
 function isBoundedString(value: unknown, maximum: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= maximum;
+  if (typeof value !== "string") return false;
+  const length = Array.from(value).length;
+  return length > 0 && length <= maximum;
 }
 
 function isIsoTimestamp(value: unknown): value is string {
