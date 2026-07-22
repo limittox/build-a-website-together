@@ -33,6 +33,7 @@ export function App() {
   const mounted = useRef(false);
   const historyToggle = useRef<HTMLButtonElement>(null);
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
+  const restoreHistoryToggleFocus = useRef(false);
 
   const refreshState = useCallback(function refreshState(): Promise<void> {
     if (stateRequest.current && !stateController.current?.signal.aborted) {
@@ -73,9 +74,16 @@ export function App() {
   const connection = useQueueEvents(refreshAll);
 
   const closeHistory = useCallback((_reason: "button" | "escape") => {
-    historyToggle.current?.focus();
+    restoreHistoryToggleFocus.current = true;
     setHistoryOpen(false);
   }, []);
+
+  useEffect(() => {
+    if (!historyOpen && restoreHistoryToggleFocus.current) {
+      historyToggle.current?.focus();
+      restoreHistoryToggleFocus.current = false;
+    }
+  }, [historyOpen]);
 
   useEffect(() => {
     mounted.current = true;
@@ -131,8 +139,20 @@ export function App() {
 
   return (
     <>
-      <GeneratedSiteFrame {...(frameUrl ? { src: frameUrl } : {})} />
+      <GeneratedSiteFrame inert={historyOpen} {...(frameUrl ? { src: frameUrl } : {})} />
       <main className="control-layer" aria-label="Build a Website Together">
+        <div
+          className="control-interface"
+          {...(historyOpen ? { "aria-hidden": true, inert: true } : {})}
+          onPointerDownCapture={historyOpen ? (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          } : undefined}
+          onClickCapture={historyOpen ? (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          } : undefined}
+        >
         <AppHeader
           historyOpen={historyOpen}
           historyEnabled={Boolean(config)}
@@ -190,6 +210,8 @@ export function App() {
             />
           ) : null}
         </div>
+        </div>
+        {historyOpen ? <div className="generation-archive-backdrop" aria-hidden="true" /> : null}
         <GenerationWorkspace
           open={historyOpen}
           items={history.data?.items ?? []}

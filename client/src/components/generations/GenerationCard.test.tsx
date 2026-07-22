@@ -82,4 +82,19 @@ describe("GenerationCard", () => {
     expect(screen.getByRole("button", { name: /Generation current Current/ }))
       .toBeInTheDocument();
   });
+
+  it("renders a textual Viewing marker for a pinned generation", () => {
+    render(
+      <GenerationCard
+        item={item("pinned")}
+        selected
+        onSelect={vi.fn()}
+        onFocus={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Viewing")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Generation pinned" }))
+      .toHaveAttribute("aria-pressed", "true");
+  });
 });

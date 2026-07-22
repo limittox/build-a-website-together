@@ -273,6 +273,7 @@ kbd { min-width: 1.15rem; padding: .1rem .25rem; border: 1px solid rgba(255, 255
 .close-button { width: 2rem; height: 2rem; border: 1px solid var(--line); border-radius: 50%; color: #fff; background: transparent; font-size: 1.25rem; line-height: 1; }
 .close-button:hover { background: rgba(255, 255, 255, .08); }
 
+.generation-archive-backdrop { pointer-events: auto; position: fixed; inset: 0; z-index: 30; background: rgba(4, 7, 5, .42); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
 .generation-workspace {
   pointer-events: auto;
   position: fixed;
@@ -328,7 +329,7 @@ label.generation-filter { display: inline-flex; align-items: center; gap: .35rem
 
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
 
-@media (max-width: 700px) {
+@media (max-width: 720px) {
   .topbar { padding: .65rem; }
   .control-notices { top: 3.65rem; left: .65rem; width: calc(100% - 1.3rem); }
   .control-notice { align-items: flex-start; flex-direction: column; gap: .2rem; }

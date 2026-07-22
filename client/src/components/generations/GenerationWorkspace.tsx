@@ -63,7 +63,7 @@ export function GenerationWorkspace(props: Props) {
 
   useEffect(() => {
     if (props.open && detailsItem) detailsHeading.current?.focus();
-  }, [detailsItem, props.open]);
+  }, [detailsItem?.releaseId, props.open]);
 
   useLayoutEffect(() => {
     const releaseId = restoreDetailsFocus.current;

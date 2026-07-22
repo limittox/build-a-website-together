@@ -211,6 +211,49 @@ describe("GenerationWorkspace", () => {
     external.remove();
   });
 
+  it("does not reclaim focus after a body or null-related-target blur", () => {
+    const { props, rerender } = renderWorkspace();
+    const oldestCard = screen.getByRole("button", { name: "Oldest working" });
+    oldestCard.focus();
+    oldestCard.blur();
+    expect(document.body).toHaveFocus();
+
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        items={props.items.map((release) => ({ ...release }))}
+      />,
+    );
+
+    expect(document.body).toHaveFocus();
+  });
+
+  it("does not steal details action focus when a refresh clones the selected release", async () => {
+    const user = userEvent.setup();
+    const { props, rerender } = renderWorkspace();
+    await user.click(screen.getByRole("button", { name: "Oldest working" }));
+    const back = screen.getByRole("button", { name: "Back to gallery" });
+    back.focus();
+
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        items={props.items.map((release) => ({ ...release }))}
+      />,
+    );
+    expect(back).toHaveFocus();
+
+    const view = screen.getByRole("button", { name: "View generation" });
+    view.focus();
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        items={props.items.map((release) => ({ ...release }))}
+      />,
+    );
+    expect(view).toHaveFocus();
+  });
+
   it("keeps stale cards visible and announces a refresh error", () => {
     renderWorkspace({ error: "The archive refresh failed." });
 

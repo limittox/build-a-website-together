@@ -44,14 +44,17 @@ export function GenerationCard({ item, selected, onSelect, onFocus }: Props) {
             )}
           </time>
         </span>
-        {status ? (
+        {selected || status ? (
           <span className="generation-badges">
-            <span
-              className="generation-badge"
-              data-kind={status === "Current" ? "current" : status.toLocaleLowerCase()}
-            >
-              {status}
-            </span>
+            {selected ? <span className="generation-badge" data-kind="current">Viewing</span> : null}
+            {status ? (
+              <span
+                className="generation-badge"
+                data-kind={status === "Current" ? "current" : status.toLocaleLowerCase()}
+              >
+                {status}
+              </span>
+            ) : null}
           </span>
         ) : null}
       </span>

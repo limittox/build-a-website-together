@@ -37,20 +37,18 @@ export function GenerationGrid({
     const container = grid.current;
     if (!previous || !container) return;
 
-    const activeElement = document.activeElement;
-    if (
-      activeElement
-      && activeElement !== document.body
-      && !container.contains(activeElement)
-    ) {
-      focusedCard.current = undefined;
-      return;
-    }
-
     const cards = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button[data-release-id]"),
     );
     const same = cards.find((card) => card.dataset.releaseId === previous.releaseId);
+    const activeElement = document.activeElement;
+    if (
+      (activeElement === document.body && same)
+      || (activeElement && activeElement !== document.body && !container.contains(activeElement))
+    ) {
+      focusedCard.current = undefined;
+      return;
+    }
     if (same) {
       same.focus();
       return;

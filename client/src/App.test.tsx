@@ -213,8 +213,8 @@ describe("App", () => {
     await screen.findByText("Ready");
     await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
 
-    await user.click(screen.getByRole("button", { name: /Archive/ }));
     const historyToggle = screen.getByRole("button", { name: /Archive/ });
+    await user.click(historyToggle);
     expect(historyToggle).toHaveAttribute("aria-expanded", "true");
     await user.click(screen.getByRole("button", { name: /Old generation/ }));
 
@@ -507,6 +507,26 @@ describe("App", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveFocus();
     expect(screen.queryByRole("dialog", { name: "Explore generations" })).not.toBeInTheDocument();
+  });
+
+  it("makes the underlying frame and controls inert while the archive is open", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await connect();
+    const toggle = await screen.findByRole("button", { name: "Ready Archive" });
+    const composer = screen.getByLabelText("Describe the next change");
+    const frame = screen.getByTitle("The shared generated website");
+
+    await user.click(toggle);
+
+    expect(document.querySelector(".control-interface")).toHaveAttribute("inert");
+    expect(document.querySelector(".control-interface")).toHaveAttribute("aria-hidden", "true");
+    expect(frame).toHaveAttribute("inert");
+    expect(document.querySelector(".generation-archive-backdrop")).toHaveAttribute("aria-hidden", "true");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(composer);
+    expect(composer).not.toHaveFocus();
   });
 
   it("coalesces overlapping state refreshes into exactly one trailing reconciliation", async () => {
