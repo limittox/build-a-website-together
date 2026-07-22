@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -122,6 +122,56 @@ describe("PromptComposer", () => {
 
     expect(mocks.submitPrompt).toHaveBeenCalledOnce();
     pending.resolve(accepted());
+  });
+
+  it("blocks two synchronous form submissions before React rerenders", async () => {
+    const pending = deferred<PromptAcceptedResponse>();
+    mocks.submitPrompt.mockReturnValue(pending.promise);
+    const { input, user } = renderComposer();
+
+    await user.type(input, "One synchronous request only");
+    const form = input.closest("form");
+    if (!form) throw new Error("Prompt input is not inside a form.");
+    act(() => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(mocks.submitPrompt).toHaveBeenCalledOnce();
+    await act(async () => {
+      pending.resolve(accepted());
+      await pending.promise;
+    });
+  });
+
+  it("does not apply a late success after unmount aborts the request", async () => {
+    const pending = deferred<PromptAcceptedResponse>();
+    mocks.submitPrompt.mockReturnValue(pending.promise);
+    const onAccepted = vi.fn();
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <PromptComposer
+        maxPromptLength={8_000}
+        activity="Say what should happen next."
+        previewing={false}
+        onAccepted={onAccepted}
+      />,
+    );
+    const input = screen.getByLabelText("Describe the next change");
+    await user.type(input, "Do not publish after unmount");
+    await user.click(screen.getByRole("button", { name: "Build it" }));
+    const signal = mocks.submitPrompt.mock.calls[0]?.[1] as AbortSignal;
+    const focus = vi.spyOn(input, "focus");
+
+    unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      pending.resolve(accepted());
+      await pending.promise;
+    });
+
+    expect(onAccepted).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
   });
 
   it("disables prompting while an archive preview is open", async () => {

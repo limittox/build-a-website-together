@@ -48,13 +48,14 @@ export const PromptComposer = forwardRef<HTMLTextAreaElement, PromptComposerProp
     async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
       event.preventDefault();
       const prompt = draft.trim();
-      if (!prompt || submitting || previewing) return;
+      if (!prompt || submitting || previewing || submissionController.current) return;
       const controller = new AbortController();
       submissionController.current = controller;
       setSubmitting(true);
       setMessage("Adding your change to the shared queue\u2026");
       try {
         const result = await submitPrompt(prompt, controller.signal);
+        if (controller.signal.aborted) return;
         setDraft("");
         setMessage(result.queuePosition > 1
           ? `Queued in position ${result.queuePosition}. It will publish automatically.`
