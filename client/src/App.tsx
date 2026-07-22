@@ -7,9 +7,11 @@ import { errorMessage, getConfig, getState } from "./api/control-api";
 import { AppHeader } from "./components/AppHeader";
 import { GenerationPanel } from "./components/GenerationPanel";
 import { GeneratedSiteFrame } from "./components/GeneratedSiteFrame";
+import { PreviewBanner } from "./components/PreviewBanner";
 import { PromptComposer } from "./components/PromptComposer";
 import { queuePresentation } from "./components/QueueStatus";
 import { useGenerationHistory } from "./hooks/useGenerationHistory";
+import { usePreviewSelection } from "./hooks/usePreviewSelection";
 import { useQueueEvents } from "./hooks/useQueueEvents";
 
 export function withRelease(base: string, releaseId: string): string {
@@ -55,6 +57,7 @@ export function App() {
   }, []);
 
   const history = useGenerationHistory(Boolean(config));
+  const { selected, select, clear } = usePreviewSelection(history.data?.items ?? []);
   const refreshAll = useCallback(() => {
     void refreshState();
     if (config) void history.refresh();
@@ -88,14 +91,21 @@ export function App() {
   }, [refreshState]);
 
   const jobs = state?.jobs ?? [];
-  const liveUrl = config && state
-    ? withRelease(config.publicSiteUrl, state.currentReleaseId)
-    : undefined;
+  const frameUrl = selected && history.data
+    ? withRelease(history.data.historySiteUrl, selected.releaseId)
+    : config && state
+      ? withRelease(config.publicSiteUrl, state.currentReleaseId)
+      : undefined;
   const queueActivity = queuePresentation(jobs, connection).activity;
+
+  const backToLive = useCallback(() => {
+    clear();
+    requestAnimationFrame(() => promptInputRef.current?.focus());
+  }, [clear]);
 
   return (
     <>
-      <GeneratedSiteFrame {...(liveUrl ? { src: liveUrl } : {})} />
+      <GeneratedSiteFrame {...(frameUrl ? { src: frameUrl } : {})} />
       <main className="control-layer" aria-label="Build a Website Together">
         <AppHeader
           historyOpen={historyOpen}
@@ -111,12 +121,15 @@ export function App() {
           {stateError ? <p role="status">Queue error: {stateError}</p> : null}
         </div>
         <div className="bottom-controls">
+          {selected ? (
+            <PreviewBanner item={selected} onBackToLive={backToLive} />
+          ) : null}
           {config ? (
             <PromptComposer
               ref={promptInputRef}
               maxPromptLength={config.maxPromptLength}
               activity={queueActivity}
-              previewing={false}
+              previewing={Boolean(selected)}
               onAccepted={() => { void refreshState(); }}
             />
           ) : null}
@@ -127,7 +140,11 @@ export function App() {
           loading={history.loading}
           closeButtonRef={historyClose}
           onClose={closeHistory}
-          onSelect={() => undefined}
+          onSelect={(item) => {
+            setHistoryOpen(false);
+            select(item);
+          }}
+          {...(selected ? { selectedReleaseId: selected.releaseId } : {})}
           {...(history.error !== undefined ? { error: history.error } : {})}
         />
       </main>

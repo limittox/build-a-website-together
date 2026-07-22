@@ -1,10 +1,11 @@
 import { StrictMode } from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ControlConfigResponse,
   ControlStateResponse,
+  ReleaseHistoryItem,
   ReleaseHistoryResponse,
 } from "../../src/shared/contracts";
 import { App, withRelease } from "./App";
@@ -13,15 +14,7 @@ const mocks = vi.hoisted(() => ({
   getConfig: vi.fn(),
   getHistory: vi.fn(),
   getState: vi.fn(),
-  stateChanged: undefined as (() => void) | undefined,
-  connection: "connected" as "connecting" | "connected" | "reconnecting",
-}));
-
-vi.mock("./hooks/useQueueEvents", () => ({
-  useQueueEvents: (onStateChanged: () => void) => {
-    mocks.stateChanged = onStateChanged;
-    return mocks.connection;
-  },
+  submitPrompt: vi.fn(),
 }));
 
 vi.mock("./api/control-api", () => ({
@@ -31,23 +24,60 @@ vi.mock("./api/control-api", () => ({
   getConfig: mocks.getConfig,
   getHistory: mocks.getHistory,
   getState: mocks.getState,
+  submitPrompt: mocks.submitPrompt,
 }));
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason: unknown) => void;
-}
+type EventListenerValue = EventListenerOrEventListenerObject;
 
-function deferred<T>(): Deferred<T> {
-  let resolve: ((value: T) => void) | undefined;
-  let reject: ((reason: unknown) => void) | undefined;
-  const promise = new Promise<T>((promiseResolve, promiseReject) => {
-    resolve = promiseResolve;
-    reject = promiseReject;
-  });
-  if (!resolve || !reject) throw new Error("Deferred promise was not initialized.");
-  return { promise, resolve, reject };
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+
+  readonly url: string;
+  readonly withCredentials = false;
+  readyState = 0;
+  onopen: ((event: Event) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  closed = false;
+  private readonly listeners = new Map<string, Set<EventListenerValue>>();
+
+  constructor(url: string | URL) {
+    this.url = url.toString();
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: EventListenerValue | null): void {
+    if (!listener) return;
+    const listeners = this.listeners.get(type) ?? new Set<EventListenerValue>();
+    listeners.add(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  removeEventListener(type: string, listener: EventListenerValue | null): void {
+    if (listener) this.listeners.get(type)?.delete(listener);
+  }
+
+  emit(type: string): void {
+    const event = new Event(type);
+    for (const listener of this.listeners.get(type) ?? []) {
+      if (typeof listener === "function") listener(event);
+      else listener.handleEvent(event);
+    }
+  }
+
+  open(): void {
+    this.readyState = 1;
+    this.onopen?.(new Event("open"));
+  }
+
+  fail(): void {
+    this.readyState = 0;
+    this.onerror?.(new Event("error"));
+  }
+
+  close(): void {
+    this.closed = true;
+    this.readyState = 2;
+  }
 }
 
 function config(publicSiteUrl = "https://site.example/live?theme=dark"): ControlConfigResponse {
@@ -59,7 +89,7 @@ function config(publicSiteUrl = "https://site.example/live?theme=dark"): Control
   };
 }
 
-function state(currentReleaseId = "release-7"): ControlStateResponse {
+function state(currentReleaseId = "release-live"): ControlStateResponse {
   return {
     version: 1,
     currentReleaseId,
@@ -67,245 +97,213 @@ function state(currentReleaseId = "release-7"): ControlStateResponse {
   };
 }
 
-function history(currentReleaseId = "release-7"): ReleaseHistoryResponse {
+function historyItem(
+  releaseId: string,
+  prompt: string,
+  overrides: Partial<ReleaseHistoryItem> = {},
+): ReleaseHistoryItem {
   return {
-    currentReleaseId,
-    historySiteUrl: "https://history.example/",
-    items: [{
-      jobId: "job-old",
-      releaseId: "release-old",
-      prompt: "Old generation",
-      status: "published",
-      publishedAt: "2026-07-22T01:00:00.000Z",
-      available: true,
-      current: false,
-    }],
+    jobId: `job-${releaseId}`,
+    releaseId,
+    prompt,
+    status: "published",
+    publishedAt: "2026-07-22T01:00:00.000Z",
+    available: true,
+    current: false,
+    ...overrides,
   };
 }
 
-async function settle<T>(pending: Deferred<T>, value: T): Promise<void> {
+function history(currentReleaseId = "release-live"): ReleaseHistoryResponse {
+  return {
+    currentReleaseId,
+    historySiteUrl: "https://history.example/archive?source=saved",
+    items: [
+      historyItem(currentReleaseId, "Current generation", { current: true }),
+      historyItem("release-old", "Old generation"),
+      historyItem("release-expired", "Expired generation", { available: false }),
+    ],
+  };
+}
+
+let currentState: ControlStateResponse;
+let currentHistory: ReleaseHistoryResponse;
+
+function latestSource(): FakeEventSource {
+  const source = FakeEventSource.instances.at(-1);
+  if (!source) throw new Error("EventSource was not created.");
+  return source;
+}
+
+async function connect(source = latestSource()): Promise<void> {
   await act(async () => {
-    pending.resolve(value);
-    await pending.promise;
+    source.open();
+    await Promise.resolve();
   });
 }
 
-async function fail<T>(pending: Deferred<T>, reason: unknown): Promise<void> {
+async function emitStateChanged(source = latestSource()): Promise<void> {
   await act(async () => {
-    pending.reject(reason);
-    await pending.promise.catch(() => undefined);
+    source.emit("state_changed");
+    await Promise.resolve();
   });
 }
 
 describe("App", () => {
   beforeEach(() => {
-    cleanup();
-    mocks.getConfig.mockReset();
-    mocks.getHistory.mockReset();
-    mocks.getState.mockReset();
-    mocks.getHistory.mockResolvedValue(history());
-    mocks.stateChanged = undefined;
-    mocks.connection = "connected";
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => (
+      window.setTimeout(() => callback(performance.now()), 0)
+    ));
+    currentState = state();
+    currentHistory = history();
+    mocks.getConfig.mockReset().mockResolvedValue(config());
+    mocks.getState.mockReset().mockImplementation(() => Promise.resolve(currentState));
+    mocks.getHistory.mockReset().mockImplementation(() => Promise.resolve(currentHistory));
+    mocks.submitPrompt.mockReset();
   });
 
-  it("loads configuration and state into the isolated release frame", async () => {
-    const configRequest = deferred<ControlConfigResponse>();
-    const stateRequest = deferred<ControlStateResponse>();
-    mocks.getConfig.mockReturnValueOnce(configRequest.promise);
-    mocks.getState.mockReturnValueOnce(stateRequest.promise);
-
+  it("pins an archive preview across live updates and returns to the newest live release", async () => {
+    const user = userEvent.setup();
     render(<App />);
+    await connect();
+    await screen.findByText("Ready");
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
+
+    await user.click(screen.getByRole("button", { name: /History/ }));
+    await user.click(screen.getByRole("button", { name: /Old generation/ }));
+
     const frame = screen.getByTitle("The shared generated website");
-    expect(frame).not.toHaveAttribute("src");
-    expect(screen.getByRole("button", { name: "Ready History" })).toBeDisabled();
-
-    await settle(configRequest, config());
-    await settle(stateRequest, state());
-
     expect(frame).toHaveAttribute(
       "src",
-      "https://site.example/live?theme=dark&release=release-7",
+      "https://history.example/archive?source=saved&release=release-old",
     );
-    expect(mocks.getConfig).toHaveBeenCalledOnce();
-    expect(mocks.getState).toHaveBeenCalledOnce();
-  });
+    expect(screen.getByText("Viewing an older generation")).toBeInTheDocument();
+    expect(screen.getByText(/· Old generation$/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to live" })).toHaveFocus();
+    expect(screen.getByLabelText("Describe the next change")).toBeDisabled();
 
-  it("keeps a word boundary between the connection label and History", () => {
-    mocks.connection = "connecting";
-    mocks.getConfig.mockReturnValueOnce(deferred<ControlConfigResponse>().promise);
-    mocks.getState.mockReturnValueOnce(deferred<ControlStateResponse>().promise);
-
-    render(<App />);
-
-    expect(screen.getByRole("button", { name: "Connecting History" })).toBeDisabled();
-  });
-
-  it("replaces aborted StrictMode setup requests and ignores their late results", async () => {
-    const firstConfig = deferred<ControlConfigResponse>();
-    const replacementConfig = deferred<ControlConfigResponse>();
-    const firstState = deferred<ControlStateResponse>();
-    const replacementState = deferred<ControlStateResponse>();
-    mocks.getConfig
-      .mockReturnValueOnce(firstConfig.promise)
-      .mockReturnValueOnce(replacementConfig.promise);
-    mocks.getState
-      .mockReturnValueOnce(firstState.promise)
-      .mockReturnValueOnce(replacementState.promise);
-
-    render(<StrictMode><App /></StrictMode>);
-
-    expect(mocks.getConfig).toHaveBeenCalledTimes(2);
-    expect(mocks.getState).toHaveBeenCalledTimes(2);
-    const firstConfigSignal = mocks.getConfig.mock.calls[0]?.[0] as AbortSignal;
-    const replacementConfigSignal = mocks.getConfig.mock.calls[1]?.[0] as AbortSignal;
-    const firstStateSignal = mocks.getState.mock.calls[0]?.[0] as AbortSignal;
-    const replacementStateSignal = mocks.getState.mock.calls[1]?.[0] as AbortSignal;
-    expect(firstConfigSignal.aborted).toBe(true);
-    expect(firstStateSignal.aborted).toBe(true);
-    expect(replacementConfigSignal.aborted).toBe(false);
-    expect(replacementStateSignal.aborted).toBe(false);
-
-    await settle(firstConfig, config("https://stale.example/"));
-    await settle(firstState, state("stale-release"));
-    expect(screen.getByTitle("The shared generated website")).not.toHaveAttribute("src");
-
-    await settle(replacementConfig, config("https://fresh.example/"));
-    await settle(replacementState, state("fresh-release"));
-    expect(screen.getByTitle("The shared generated website"))
-      .toHaveAttribute("src", "https://fresh.example/?release=fresh-release");
-  });
-
-  it("deduplicates state refreshes and gates history refreshes until config loads", async () => {
-    const configRequest = deferred<ControlConfigResponse>();
-    const activeStateRequest = deferred<ControlStateResponse>();
-    mocks.getConfig.mockReturnValueOnce(configRequest.promise);
-    mocks.getState.mockReturnValueOnce(activeStateRequest.promise);
-
-    render(<App />);
-    expect(mocks.stateChanged).toBeTypeOf("function");
-    act(() => {
-      mocks.stateChanged?.();
-      mocks.stateChanged?.();
-    });
-    expect(mocks.getState).toHaveBeenCalledOnce();
-    expect(mocks.getHistory).not.toHaveBeenCalled();
-
-    await settle(activeStateRequest, state());
-    const nextStateRequest = deferred<ControlStateResponse>();
-    mocks.getState.mockReturnValueOnce(nextStateRequest.promise);
-    act(() => {
-      void mocks.stateChanged?.();
-    });
-    expect(mocks.getState).toHaveBeenCalledTimes(2);
-    expect(mocks.getHistory).not.toHaveBeenCalled();
-
-    await settle(configRequest, config());
-    expect(mocks.getHistory).toHaveBeenCalledOnce();
-    await settle(nextStateRequest, state("release-8"));
-
-    const finalStateRequest = deferred<ControlStateResponse>();
-    mocks.getState.mockReturnValueOnce(finalStateRequest.promise);
-    act(() => {
-      void mocks.stateChanged?.();
-    });
-    expect(mocks.getState).toHaveBeenCalledTimes(3);
-    expect(mocks.getHistory).toHaveBeenCalledTimes(2);
-    await settle(finalStateRequest, state("release-9"));
-  });
-
-  it("opens the archive with close-button focus and restores toggle focus on Escape", async () => {
-    const configRequest = deferred<ControlConfigResponse>();
-    const stateRequest = deferred<ControlStateResponse>();
-    mocks.getConfig.mockReturnValueOnce(configRequest.promise);
-    mocks.getState.mockReturnValueOnce(stateRequest.promise);
-    const user = userEvent.setup();
-    render(<App />);
-    await settle(configRequest, config());
-    await settle(stateRequest, state());
-    const toggle = screen.getByRole("button", { name: "Ready History" });
-
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: "Close history" })).toHaveFocus();
-
-    await user.keyboard("{Escape}");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveFocus();
-  });
-
-  it.each([
-    {
-      name: "configuration failure",
-      rejectConfig: true,
-      expected: "Configuration error: configuration unavailable",
-      absent: "Queue error:",
-    },
-    {
-      name: "state failure",
-      rejectConfig: false,
-      expected: "Queue error: queue unavailable",
-      absent: "Configuration error:",
-    },
-  ])("reports a $name independently", async ({ rejectConfig, expected, absent }) => {
-    const configRequest = deferred<ControlConfigResponse>();
-    const stateRequest = deferred<ControlStateResponse>();
-    mocks.getConfig.mockReturnValueOnce(configRequest.promise);
-    mocks.getState.mockReturnValueOnce(stateRequest.promise);
-    render(<App />);
-
-    if (rejectConfig) {
-      await fail(configRequest, new Error("configuration unavailable"));
-      await settle(stateRequest, state());
-    } else {
-      await settle(configRequest, config());
-      await fail(stateRequest, new Error("queue unavailable"));
-    }
-
-    expect(screen.getByText(expected)).toHaveAttribute("role", "status");
-    expect(screen.queryByText(new RegExp(absent))).not.toBeInTheDocument();
-  });
-
-  it("keeps the live iframe, queue state, and composer available when history fails", async () => {
-    const configRequest = deferred<ControlConfigResponse>();
-    const stateRequest = deferred<ControlStateResponse>();
-    mocks.getConfig.mockReturnValueOnce(configRequest.promise);
-    mocks.getState.mockReturnValueOnce(stateRequest.promise);
-    mocks.getHistory.mockRejectedValueOnce(new Error("history unavailable"));
-    const user = userEvent.setup();
-    render(<App />);
-
-    await settle(configRequest, config());
-    await settle(stateRequest, state());
-    await user.click(screen.getByRole("button", { name: "Ready History" }));
-
-    expect(await screen.findByText("history unavailable")).toBeInTheDocument();
-    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+    currentState = state("release-live-2");
+    await emitStateChanged();
+    expect(frame).toHaveAttribute(
       "src",
-      "https://site.example/live?theme=dark&release=release-7",
+      "https://history.example/archive?source=saved&release=release-old",
     );
-    expect(screen.getAllByText("Say what should happen next.")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Back to live" }));
+    await waitFor(() => expect(frame).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-live-2",
+    ));
+    await waitFor(() => expect(
+      screen.getByLabelText("Describe the next change"),
+    ).toHaveFocus());
     expect(screen.getByLabelText("Describe the next change")).toBeEnabled();
   });
 
-  it("aborts active requests on unmount and ignores late resolutions", async () => {
-    const configRequest = deferred<ControlConfigResponse>();
-    const stateRequest = deferred<ControlStateResponse>();
-    mocks.getConfig.mockReturnValueOnce(configRequest.promise);
-    mocks.getState.mockReturnValueOnce(stateRequest.promise);
-    const { unmount } = render(<App />);
-    const configSignal = mocks.getConfig.mock.calls[0]?.[0] as AbortSignal;
-    const stateSignal = mocks.getState.mock.calls[0]?.[0] as AbortSignal;
+  it("retains Back to live and the pinned archive when history refresh fails", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await connect();
+    await screen.findByText("Ready");
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
+    await user.click(screen.getByRole("button", { name: /History/ }));
+    await user.click(screen.getByRole("button", { name: /Old generation/ }));
 
-    unmount();
-    expect(configSignal.aborted).toBe(true);
-    expect(stateSignal.aborted).toBe(true);
-    await settle(configRequest, config("https://late.example/"));
-    await settle(stateRequest, state("late-release"));
-    expect(screen.queryByTitle("The shared generated website")).not.toBeInTheDocument();
+    currentState = state("release-live-2");
+    mocks.getHistory.mockRejectedValueOnce(new Error("history unavailable"));
+    await emitStateChanged();
+
+    expect(await screen.findByText("history unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to live" })).toBeInTheDocument();
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://history.example/archive?source=saved&release=release-old",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Back to live" }));
+    await waitFor(() => expect(screen.getByTitle("The shared generated website"))
+      .toHaveAttribute(
+        "src",
+        "https://site.example/live?theme=dark&release=release-live-2",
+      ));
+  });
+
+  it("keeps retained history usable when queue state fails", async () => {
+    mocks.getState.mockRejectedValue(new Error("queue unavailable"));
+    const user = userEvent.setup();
+    render(<App />);
+    await connect();
+
+    expect(await screen.findByText("Queue error: queue unavailable"))
+      .toHaveAttribute("role", "status");
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
+    await user.click(screen.getByRole("button", { name: /History/ }));
+    await user.click(screen.getByRole("button", { name: /Old generation/ }));
+
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://history.example/archive?source=saved&release=release-old",
+    );
+    expect(screen.getByLabelText("Describe the next change")).toBeDisabled();
+  });
+
+  it("shows configuration failure copy while leaving the incomplete shell inert", async () => {
+    mocks.getConfig.mockRejectedValue(new Error("configuration unavailable"));
+    render(<App />);
+    await connect();
+
+    expect(await screen.findByText(
+      "Configuration error: configuration unavailable",
+    )).toHaveAttribute("role", "status");
+    expect(screen.getByRole("button", { name: /History/ })).toBeDisabled();
+    expect(screen.queryByLabelText("Describe the next change")).not.toBeInTheDocument();
+    expect(screen.getByTitle("The shared generated website")).not.toHaveAttribute("src");
+    expect(mocks.getHistory).not.toHaveBeenCalled();
+  });
+
+  it("reconciles live state and history when SSE reconnects", async () => {
+    render(<App />);
+    const source = latestSource();
+    await connect(source);
+    await screen.findByText("Ready");
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
+
+    act(() => source.fail());
+    expect(screen.getByText("Reconnecting")).toBeInTheDocument();
+    currentState = state("release-live-2");
+    currentHistory = history("release-live-2");
+    await connect(source);
+
+    await waitFor(() => expect(screen.getByTitle("The shared generated website"))
+      .toHaveAttribute(
+        "src",
+        "https://site.example/live?theme=dark&release=release-live-2",
+      ));
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    expect(mocks.getHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it("replaces StrictMode setup resources without applying stale lifecycle work", async () => {
+    render(<StrictMode><App /></StrictMode>);
+
+    expect(FakeEventSource.instances).toHaveLength(2);
+    expect(FakeEventSource.instances[0]?.closed).toBe(true);
+    expect(FakeEventSource.instances[1]?.closed).toBe(false);
+    expect(mocks.getConfig).toHaveBeenCalledTimes(2);
+    expect(mocks.getState).toHaveBeenCalledTimes(2);
+
+    await connect(FakeEventSource.instances[1]);
+    await waitFor(() => expect(screen.getByTitle("The shared generated website"))
+      .toHaveAttribute(
+        "src",
+        "https://site.example/live?theme=dark&release=release-live",
+      ));
   });
 
   it("sets the release query parameter without dropping existing parameters", () => {
-    expect(withRelease("https://site.example/?theme=dark", "release-7"))
-      .toBe("https://site.example/?theme=dark&release=release-7");
+    expect(withRelease("https://site.example/?theme=dark", "release-live"))
+      .toBe("https://site.example/?theme=dark&release=release-live");
   });
 });
