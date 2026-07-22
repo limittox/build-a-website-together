@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -8,10 +8,8 @@ import process from "node:process";
 import { chromium } from "@playwright/test";
 
 const projectRoot = process.cwd();
-const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-smoke-"));
-const { runBuild } = await import("../dist/server/build/run-build.js");
 
-async function verifyBuildSecretsAreScrubbed() {
+async function verifyBuildSecretsAreScrubbed(runtimeDirectory, runBuild) {
   const workspace = path.join(runtimeDirectory, "secret-probe");
   await mkdir(workspace, { recursive: true });
   await writeFile(
@@ -48,9 +46,6 @@ await writeFile("dist/index.html", process.env.OPENROUTER_API_KEY || "absent");
   }
 }
 
-await verifyBuildSecretsAreScrubbed();
-console.log("✓ generated build processes do not inherit control-plane secrets");
-
 async function availablePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -67,35 +62,14 @@ async function availablePort() {
   });
 }
 
-const controlPort = await availablePort();
-const sitePort = await availablePort();
-const controlUrl = `http://127.0.0.1:${controlPort}`;
-const siteUrl = `http://127.0.0.1:${sitePort}`;
-
+let runtimeDirectory;
+let controlUrl;
+let siteUrl;
 let serverOutput = "";
 let browser;
-const server = spawn(process.execPath, ["dist/server/index.js"], {
-  cwd: projectRoot,
-  env: {
-    ...process.env,
-    MOCK_AGENT: "true",
-    CONTROL_PORT: String(controlPort),
-    SITE_PORT: String(sitePort),
-    PUBLIC_SITE_URL: siteUrl,
-    RUNTIME_DIR: runtimeDirectory,
-    RATE_LIMIT_MAX: "20",
-    RATE_LIMIT_WINDOW_MS: "60000",
-  },
-  windowsHide: true,
-  stdio: ["ignore", "pipe", "pipe"],
-});
-
-server.stdout.on("data", (chunk) => {
-  serverOutput = `${serverOutput}${chunk}`.slice(-20_000);
-});
-server.stderr.on("data", (chunk) => {
-  serverOutput = `${serverOutput}${chunk}`.slice(-20_000);
-});
+let server;
+let serverStarted = false;
+let serverLaunchError;
 
 function wait(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -105,7 +79,10 @@ async function waitFor(description, operation, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
   let lastError;
   while (Date.now() < deadline) {
-    if (server.exitCode !== null) {
+    if (serverLaunchError) {
+      throw new Error(`Server failed to start while waiting for ${description}.\n${serverOutput}`);
+    }
+    if (server && hasExited(server)) {
       throw new Error(`Server exited while waiting for ${description}.\n${serverOutput}`);
     }
     try {
@@ -159,16 +136,96 @@ async function generatedJavaScriptContains(expected) {
   return source.includes(expected);
 }
 
+async function* regularFiles(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) yield* regularFiles(entryPath);
+    else if (entry.isFile()) yield entryPath;
+  }
+}
+
+async function verifyClientSecretsAreAbsent() {
+  const clientRoot = path.join(projectRoot, "dist", "client");
+  let fileCount = 0;
+  for await (const file of regularFiles(clientRoot)) {
+    fileCount += 1;
+    assert.doesNotMatch(
+      await readFile(file, "utf8"),
+      /OPENROUTER_API_KEY|must-not-reach-generated-builds/,
+      `Built client file ${path.relative(clientRoot, file)} contains a control-plane secret.`,
+    );
+  }
+  assert.ok(fileCount > 0, "The Vite client build should contain regular files.");
+}
+
+function hasExited(child) {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+function waitForExit(child) {
+  if (hasExited(child)) return Promise.resolve();
+  return new Promise((resolve) => child.once("exit", resolve));
+}
+
 async function stopServer() {
-  if (server.exitCode !== null) return;
-  server.kill("SIGTERM");
-  await Promise.race([
-    new Promise((resolve) => server.once("exit", resolve)),
-    wait(5_000).then(() => server.kill("SIGKILL")),
+  const child = server;
+  if (!child || serverLaunchError || hasExited(child)) return;
+  const exit = waitForExit(child);
+  child.kill("SIGTERM");
+  let shutdownTimer;
+  const exitedGracefully = await Promise.race([
+    exit.then(() => true),
+    new Promise((resolve) => {
+      shutdownTimer = setTimeout(() => resolve(false), 5_000);
+    }),
   ]);
+  clearTimeout(shutdownTimer);
+  if (!exitedGracefully) {
+    if (!hasExited(child)) child.kill("SIGKILL");
+    await exit;
+  }
 }
 
 try {
+  runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-smoke-"));
+  const { runBuild } = await import("../dist/server/build/run-build.js");
+  await verifyBuildSecretsAreScrubbed(runtimeDirectory, runBuild);
+  console.log("✓ generated build processes do not inherit control-plane secrets");
+
+  const controlPort = await availablePort();
+  const sitePort = await availablePort();
+  controlUrl = `http://127.0.0.1:${controlPort}`;
+  siteUrl = `http://127.0.0.1:${sitePort}`;
+  server = spawn(process.execPath, ["dist/server/index.js"], {
+    cwd: projectRoot,
+    env: {
+      ...process.env,
+      MOCK_AGENT: "true",
+      CONTROL_PORT: String(controlPort),
+      SITE_PORT: String(sitePort),
+      PUBLIC_SITE_URL: siteUrl,
+      RUNTIME_DIR: runtimeDirectory,
+      RATE_LIMIT_MAX: "20",
+      RATE_LIMIT_WINDOW_MS: "60000",
+    },
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  server.on("spawn", () => {
+    serverStarted = true;
+  });
+  server.on("error", (error) => {
+    if (!serverStarted) serverLaunchError = error;
+    serverOutput = `${serverOutput}${error.stack || error}\n`.slice(-20_000);
+  });
+  server.stdout.on("data", (chunk) => {
+    serverOutput = `${serverOutput}${chunk}`.slice(-20_000);
+  });
+  server.stderr.on("data", (chunk) => {
+    serverOutput = `${serverOutput}${chunk}`.slice(-20_000);
+  });
+
   await waitFor("the control-plane health endpoint", async () => {
     const response = await fetch(`${controlUrl}/health`);
     return response.ok;
@@ -176,7 +233,10 @@ try {
 
   const controlHtmlResponse = await fetch(`${controlUrl}/`);
   assert.equal(controlHtmlResponse.status, 200);
-  assert.match(controlHtmlResponse.headers.get("cache-control") || "", /max-age=0/);
+  assert.match(
+    controlHtmlResponse.headers.get("cache-control") || "",
+    /(^|,\s*)max-age=0(?:,|$)/i,
+  );
   assert.ok(controlHtmlResponse.headers.get("etag"));
   const controlHtml = await controlHtmlResponse.text();
   assert.match(controlHtml, /<div id="root"><\/div>/);
@@ -186,10 +246,13 @@ try {
   for (const assetPath of assetPaths) {
     const asset = await fetch(new URL(assetPath, controlUrl));
     assert.equal(asset.status, 200);
-    assert.match(asset.headers.get("cache-control") || "", /max-age=0/);
+    assert.match(
+      asset.headers.get("cache-control") || "",
+      /(^|,\s*)max-age=0(?:,|$)/i,
+    );
     assert.ok(asset.headers.get("etag"));
-    assert.doesNotMatch(await asset.text(), /OPENROUTER_API_KEY|must-not-reach-generated-builds/);
   }
+  await verifyClientSecretsAreAbsent();
 
   const first = await submit("make the page a quiet lunar archive");
   const second = await submit("replace it with a bright citrus weather station");
@@ -233,14 +296,17 @@ try {
 
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
-  await page.goto(controlUrl);
+  await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
+  await page.route("https://fonts.gstatic.com/**", (route) => route.abort());
+  await page.goto(controlUrl, { waitUntil: "domcontentloaded" });
   await page.getByLabel("Describe the next change").fill("paint a browser smoke garden");
   await page.getByRole("button", { name: "Build it" }).click();
   const uiJob = await waitFor("the browser-submitted job", async () => {
     const nextState = await json(`${controlUrl}/api/state`);
     return nextState.jobs.find((job) => job.prompt === "paint a browser smoke garden");
   });
-  await waitForJob(uiJob.id);
+  const uiResult = await waitForJob(uiJob.id);
+  assert.equal(uiResult.job.status, "published");
   await page.getByRole("button", { name: /History/ }).click();
   await page.locator(".history-item:not(.is-current):not(.is-expired)").first().click();
   await page.getByRole("button", { name: "Back to live" }).waitFor();
@@ -258,7 +324,12 @@ try {
   try {
     if (browser) await browser.close();
   } finally {
-    await stopServer();
-    await rm(runtimeDirectory, { recursive: true, force: true });
+    try {
+      await stopServer();
+    } finally {
+      if (runtimeDirectory) {
+        await rm(runtimeDirectory, { recursive: true, force: true });
+      }
+    }
   }
 }
