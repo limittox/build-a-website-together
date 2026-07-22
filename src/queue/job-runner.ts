@@ -9,6 +9,10 @@ import { runBuild, type DockerBuildOptions } from "../build/run-build.js";
 import { Publisher } from "../releases/publisher.js";
 import { normalizeGenerationMetadata } from "../releases/generation-metadata.js";
 
+interface ThumbnailEnqueuer {
+  enqueue(releaseId: string): void;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.stack || error.message : String(error);
 }
@@ -59,6 +63,7 @@ export class JobRunner {
   readonly #store: JobStore;
   readonly #agent: Agent;
   readonly #publisher: Publisher;
+  readonly #thumbnails: ThumbnailEnqueuer;
   readonly #events: EventEmitter;
   #running = false;
 
@@ -68,6 +73,7 @@ export class JobRunner {
     store: JobStore;
     agent: Agent;
     publisher: Publisher;
+    thumbnails: ThumbnailEnqueuer;
     events: EventEmitter;
   }) {
     this.#config = options.config;
@@ -75,6 +81,7 @@ export class JobRunner {
     this.#store = options.store;
     this.#agent = options.agent;
     this.#publisher = options.publisher;
+    this.#thumbnails = options.thumbnails;
     this.#events = options.events;
   }
 
@@ -158,6 +165,7 @@ export class JobRunner {
           throw new PublicationRecordError(error);
         }
         await this.#publisher.prune(publication.releaseId);
+        this.#thumbnails.enqueue(publication.releaseId);
       } catch (error) {
         if (error instanceof PublicationRecordError) {
           console.error(error.message, error.cause);
