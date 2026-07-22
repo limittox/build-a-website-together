@@ -99,7 +99,13 @@ export const PromptComposer = forwardRef<HTMLTextAreaElement, PromptComposerProp
               }
             }}
           />
-          <button className="submit-button" id="submit-button" type="submit" disabled={submitting || previewing}>
+          <button
+            className="submit-button"
+            id="submit-button"
+            type="submit"
+            aria-label="Build it"
+            disabled={submitting || previewing}
+          >
             <span>Build it</span>
             <span className="submit-arrow" aria-hidden="true">{"\u2197"}</span>
           </button>

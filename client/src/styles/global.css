@@ -254,10 +254,10 @@ kbd { min-width: 1.15rem; padding: .1rem .25rem; border: 1px solid rgba(255, 255
   -webkit-backdrop-filter: blur(28px);
   translate: calc(100% + 2rem) 0;
   visibility: hidden;
-  transition: translate 220ms cubic-bezier(.2, .8, .2, 1), visibility 220ms;
+  transition: translate 220ms cubic-bezier(.2, .8, .2, 1), visibility 0s linear 220ms;
 }
 
-.history-panel.is-open { translate: 0 0; visibility: visible; }
+.history-panel.is-open { translate: 0 0; visibility: visible; transition-delay: 0s; }
 .history-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: .3rem .2rem 1rem; border-bottom: 1px solid var(--line); }
 .panel-kicker { margin: 0 0 .4rem; color: var(--acid); font: 500 .65rem/1 "DM Mono", monospace; text-transform: uppercase; letter-spacing: .12em; }
 .history-header h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.04em; }

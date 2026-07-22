@@ -62,6 +62,14 @@ describe("PromptComposer", () => {
     mocks.submitPrompt.mockReset();
   });
 
+  it("keeps an explicit accessible name when the compact layout hides its text", () => {
+    renderComposer();
+
+    expect(screen.getByRole("button", { name: "Build it" }))
+      .toHaveAttribute("aria-label", "Build it");
+    expect(document.querySelector(".submit-arrow")).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("submits a trimmed prompt and reports the next queue position", async () => {
     mocks.submitPrompt.mockResolvedValue(accepted());
     const { input, onAccepted, user } = renderComposer();

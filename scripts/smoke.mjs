@@ -244,7 +244,13 @@ try {
     .map((match) => match[1]);
   assert.ok(assetPaths.length > 0, "The Vite shell should reference built assets.");
   for (const assetPath of assetPaths) {
-    const asset = await fetch(new URL(assetPath, controlUrl));
+    const assetUrl = new URL(assetPath, controlUrl);
+    assert.equal(
+      assetUrl.origin,
+      new URL(controlUrl).origin,
+      `The shell entry asset ${assetUrl.href} must share the control-server origin.`,
+    );
+    const asset = await fetch(assetUrl);
     assert.equal(asset.status, 200);
     assert.match(
       asset.headers.get("cache-control") || "",
@@ -308,11 +314,26 @@ try {
   const uiResult = await waitForJob(uiJob.id);
   assert.equal(uiResult.job.status, "published");
   await page.getByRole("button", { name: /History/ }).click();
+  const closeHistoryButton = page.getByRole("button", { name: "Close history" });
+  await closeHistoryButton.waitFor();
+  assert.equal(
+    await closeHistoryButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Opening Generation Archive should move focus to Close history.",
+  );
   await page.locator(".history-item:not(.is-current):not(.is-expired)").first().click();
   await page.getByRole("button", { name: "Back to live" }).waitFor();
   assert.equal(await page.getByLabel("Describe the next change").isDisabled(), true);
   await page.getByRole("button", { name: "Back to live" }).click();
   assert.equal(await page.getByLabel("Describe the next change").isEnabled(), true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileSubmitButton = page.getByRole("button", { name: "Build it", exact: true });
+  assert.equal(
+    await mobileSubmitButton.count(),
+    1,
+    "The compact submit button should keep its accessible name at 390px.",
+  );
+  assert.equal(await mobileSubmitButton.isVisible(), true);
   await page.close();
   console.log("✓ the production React UI submits, previews history, and returns live");
   console.log("\nMVP smoke verification passed.");
