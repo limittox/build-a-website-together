@@ -361,6 +361,8 @@ try {
     .locator("button.generation-card")
     .filter({ hasNotText: /Current|Unavailable/ })
     .first();
+  const selectedArchiveReleaseId = await nonCurrentAvailableCard.getAttribute("data-release-id");
+  assert.ok(selectedArchiveReleaseId);
   await nonCurrentAvailableCard.click();
   assert.equal(
     await frame.getAttribute("src"),
@@ -374,16 +376,58 @@ try {
   assert.ok(historyFrameUrl);
   assert.equal(new URL(historyFrameUrl).hostname, "history.localhost");
   assert.notEqual(historyFrameUrl, newestLiveFrameUrl);
+  assert.equal(new URL(historyFrameUrl).searchParams.get("release"), selectedArchiveReleaseId);
   assert.equal(await page.getByLabel("Describe the next change").isDisabled(), true);
-  await backToLiveButton.click();
-  assert.equal(await page.getByLabel("Describe the next change").isEnabled(), true);
-  assert.equal(await frame.getAttribute("src"), newestLiveFrameUrl);
+  const newer = await submit("publish a newer release while the archive preview remains pinned");
+  const newerResult = await waitForJob(newer.job.id);
+  assert.equal(newerResult.job.status, "published");
+  assert.ok(newerResult.job.releaseId);
+  const newerLiveFrameUrl = new URL(siteUrl);
+  newerLiveFrameUrl.searchParams.set("release", newerResult.job.releaseId);
   await archiveToggle.click();
   await workspace.waitFor();
+  const newerPublishedCard = workspace.locator(
+    `button.generation-card[data-release-id="${newerResult.job.releaseId}"]`,
+  );
+  await waitFor("the browser SSE update to refresh the archive", async () =>
+    await newerPublishedCard.count() === 1);
+  assert.equal(
+    await frame.getAttribute("src"),
+    historyFrameUrl,
+    "A live SSE publication must not replace the pinned archive iframe.",
+  );
+  await workspace.getByRole("button", { name: "Close archive" }).click();
+  await workspace.waitFor({ state: "detached" });
+  await backToLiveButton.click();
+  assert.equal(await page.getByLabel("Describe the next change").isEnabled(), true);
+  await waitFor("the newest live release after leaving archive preview", async () =>
+    await frame.getAttribute("src") === newerLiveFrameUrl.toString());
+  await archiveToggle.click();
+  await workspace.waitFor();
+  const workingCards = workspace.locator("button.generation-card");
+  const generationSearch = workspace.getByLabel("Search generations");
+  await generationSearch.fill(`smoke-generation-miss-${randomUUID()}`);
+  assert.equal(
+    await workingCards.count(),
+    0,
+    "A nonmatching generation search should return no cards.",
+  );
+  await generationSearch.fill("calm green reading room");
+  assert.equal(
+    await workingCards.count(),
+    1,
+    "The repair prompt search should return exactly one working generation.",
+  );
+  assert.equal(
+    await workingCards.first().getAttribute("data-release-id"),
+    repairResult.job.releaseId,
+    "The prompt search should return the intended repair generation.",
+  );
+  await generationSearch.fill("");
   await workspace.getByLabel("Failed").check();
   const failedCards = workspace.locator("button.generation-card");
   assert.equal(await failedCards.count(), 1, "The Failed filter should show the failed release.");
-  await workspace.getByLabel("Search generations").fill("deliberately invalid");
+  await generationSearch.fill("deliberately invalid");
   assert.equal(await failedCards.count(), 1, "Search should match the failed generation prompt.");
   await workspace.getByRole("button", { name: "Close archive" }).click();
   await workspace.waitFor({ state: "detached" });
