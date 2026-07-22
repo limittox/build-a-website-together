@@ -13,6 +13,7 @@ import {
   scanBuildDirectory,
   spawnManagedProcess,
   terminateProcessTree,
+  verifyContaminatedBuildRecovery,
 } from "./smoke-helpers.mjs";
 
 dotenv.config({ quiet: true });
@@ -165,26 +166,28 @@ async function verifyClientSecretsAreAbsent() {
   const previousCanary = process.env[clientBuildCanaryName];
   process.env[clientBuildCanaryName] = clientBuildCanaryValue;
   try {
-    await viteBuild({
-      configFile: path.join(projectRoot, "client", "vite.config.ts"),
-      logLevel: "warn",
-      plugins: [createClientCanaryPlugin(clientBuildCanaryName)],
+    await verifyContaminatedBuildRecovery({
+      buildContaminated: () => viteBuild({
+        configFile: path.join(projectRoot, "client", "vite.config.ts"),
+        logLevel: "warn",
+        plugins: [createClientCanaryPlugin(clientBuildCanaryName)],
+      }),
+      assertContaminated: () => assert.rejects(
+        scanBuildDirectory(clientRoot, forbidden),
+        /client-build canary/,
+        "The client-build canary must prove that built artifact scanning is active.",
+      ),
+      buildClean: () => viteBuild({
+        configFile: path.join(projectRoot, "client", "vite.config.ts"),
+        logLevel: "warn",
+      }),
+      verifyClean: () => scanBuildDirectory(clientRoot, forbidden),
+      removeOutput: () => rm(clientRoot, { recursive: true, force: true }),
     });
-    await assert.rejects(
-      scanBuildDirectory(clientRoot, forbidden),
-      /client-build canary/,
-      "The client-build canary must prove that built artifact scanning is active.",
-    );
   } finally {
     if (previousCanary === undefined) delete process.env[clientBuildCanaryName];
     else process.env[clientBuildCanaryName] = previousCanary;
   }
-
-  await viteBuild({
-    configFile: path.join(projectRoot, "client", "vite.config.ts"),
-    logLevel: "warn",
-  });
-  await scanBuildDirectory(clientRoot, forbidden);
 }
 
 function hasExited(child) {
@@ -325,6 +328,7 @@ try {
   const uiResult = await waitForJob(uiJob.id);
   assert.equal(uiResult.job.status, "published");
   await page.getByRole("button", { name: /History/ }).click();
+  const historyToggleButton = page.getByRole("button", { name: /History/ });
   const closeHistoryButton = page.getByRole("button", { name: "Close history" });
   await closeHistoryButton.waitFor();
   assert.equal(
@@ -332,6 +336,22 @@ try {
     true,
     "Opening Generation Archive should move focus to Close history.",
   );
+  await closeHistoryButton.click();
+  assert.equal(
+    await historyToggleButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Close history should restore focus before the panel becomes hidden.",
+  );
+  assert.equal(await page.locator(".history-panel").getAttribute("aria-hidden"), "true");
+  await historyToggleButton.click();
+  await page.keyboard.press("Escape");
+  assert.equal(
+    await historyToggleButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Escape should restore focus before the panel becomes hidden.",
+  );
+  assert.equal(await page.locator(".history-panel").getAttribute("aria-hidden"), "true");
+  await historyToggleButton.click();
   await page.locator(".history-item:not(.is-current):not(.is-expired)").first().click();
   const backToLiveButton = page.getByRole("button", { name: "Back to live" });
   await backToLiveButton.waitFor();

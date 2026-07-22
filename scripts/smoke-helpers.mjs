@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+const windowsJobRunner = fileURLToPath(
+  new URL("./windows-job-runner.ps1", import.meta.url),
+);
 
 function hasExited(child) {
   return child.exitCode !== null || child.signalCode !== null;
@@ -87,10 +93,92 @@ async function runTaskkill(pid, timeoutMs) {
   return result;
 }
 
+function powershellExecutable() {
+  return path.join(
+    process.env.SystemRoot || "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+}
+
+async function runWindowsJobTermination(managedJob, timeoutMs) {
+  const terminator = spawn(powershellExecutable(), [
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    windowsJobRunner,
+    "-Mode",
+    "Terminate",
+    "-JobName",
+    managedJob.name,
+    "-ReadyEventName",
+    managedJob.readyEventName,
+    "-TimeoutMilliseconds",
+    String(timeoutMs),
+  ], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  let timedOut = false;
+  const result = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      timedOut = true;
+      terminator.kill();
+    }, timeoutMs + 2_000);
+    terminator.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    terminator.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal });
+    });
+  });
+  if (timedOut) throw new Error("Timed out while terminating the Windows job object.");
+  return result;
+}
+
 export function spawnManagedProcess(command, args, options = {}) {
+  if (process.platform === "win32") {
+    const identifier = randomUUID();
+    const managedJob = {
+      name: `Local\\BuildTogetherSmoke-${identifier}`,
+      readyEventName: `Local\\BuildTogetherSmokeReady-${identifier}`,
+    };
+    const payload = Buffer.from(JSON.stringify({ command, arguments: args }), "utf8")
+      .toString("base64");
+    const child = spawn(powershellExecutable(), [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      windowsJobRunner,
+      "-Mode",
+      "Run",
+      "-Payload",
+      payload,
+      "-JobName",
+      managedJob.name,
+      "-ReadyEventName",
+      managedJob.readyEventName,
+    ], {
+      ...options,
+      detached: false,
+    });
+    child.managedJob = managedJob;
+    return child;
+  }
+
   return spawn(command, args, {
     ...options,
-    detached: process.platform !== "win32",
+    detached: true,
   });
 }
 
@@ -109,10 +197,71 @@ export function createClientCanaryPlugin(environmentName) {
   };
 }
 
+export async function verifyContaminatedBuildRecovery({
+  buildContaminated,
+  assertContaminated,
+  buildClean,
+  verifyClean,
+  removeOutput,
+}) {
+  let cleanVerified = false;
+  let primaryError;
+
+  try {
+    await buildContaminated();
+    await assertContaminated();
+    await buildClean();
+    await verifyClean();
+    cleanVerified = true;
+  } catch (error) {
+    primaryError = error;
+  } finally {
+    if (!cleanVerified) {
+      try {
+        await buildClean();
+        await verifyClean();
+        cleanVerified = true;
+      } catch (recoveryError) {
+        try {
+          await removeOutput();
+        } catch (removalError) {
+          throw new AggregateError(
+            [primaryError, recoveryError, removalError].filter(Boolean),
+            "Could not restore or remove the client build after a boundary-check failure.",
+          );
+        }
+      }
+    }
+  }
+
+  if (primaryError) throw primaryError;
+  if (!cleanVerified) {
+    throw new Error("The client build could not be restored after a boundary-check failure.");
+  }
+}
+
 export async function terminateProcessTree(child, { graceMs = 5_000, forceMs = 5_000 } = {}) {
   if (!child?.pid) return;
 
   if (process.platform === "win32") {
+    if (child.managedJob) {
+      if (hasExited(child)) return;
+      const result = await runWindowsJobTermination(child.managedJob, forceMs);
+      if (result.code !== 0 && result.code !== 3) {
+        throw new Error("Failed to terminate the complete Windows job object.");
+      }
+      if (result.code === 3 && !hasExited(child)) child.kill();
+      let childExited = await waitForChildExit(child, forceMs);
+      if (!childExited) {
+        child.kill();
+        childExited = await waitForChildExit(child, forceMs);
+      }
+      if (!childExited) {
+        throw new Error("Failed to stop the Windows job-object supervisor.");
+      }
+      return;
+    }
+
     const result = await runTaskkill(child.pid, forceMs);
     const childExited = await waitForChildExit(child, forceMs);
     if (result.code !== 0 || !childExited) {

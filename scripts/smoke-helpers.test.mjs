@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -12,6 +11,7 @@ import {
   scanBuildDirectory,
   spawnManagedProcess,
   terminateProcessTree,
+  verifyContaminatedBuildRecovery,
 } from "./smoke-helpers.mjs";
 
 async function waitFor(description, operation, timeoutMs = 5_000) {
@@ -82,6 +82,88 @@ test("client canary plugin reads the dedicated value only when Vite transforms H
   } finally {
     if (previous === undefined) delete process.env[environmentName];
     else process.env[environmentName] = previous;
+  }
+});
+
+test("a failed canary assertion restores and verifies a clean client build", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "smoke-build-recovery-"));
+  const artifact = path.join(directory, "index.html");
+  let cleanBuilds = 0;
+  try {
+    await assert.rejects(
+      verifyContaminatedBuildRecovery({
+        buildContaminated: () => writeFile(artifact, "contaminated", "utf8"),
+        assertContaminated: () => {
+          throw new Error("canary assertion failed");
+        },
+        buildClean: async () => {
+          cleanBuilds += 1;
+          await writeFile(artifact, "verified clean", "utf8");
+        },
+        verifyClean: async () => {
+          assert.equal(await readFile(artifact, "utf8"), "verified clean");
+        },
+        removeOutput: () => rm(directory, { recursive: true, force: true }),
+      }),
+      /canary assertion failed/,
+    );
+    assert.equal(cleanBuilds, 1);
+    assert.equal(await readFile(artifact, "utf8"), "verified clean");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("failed clean-build recovery removes the contaminated output", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "smoke-build-removal-"));
+  const artifact = path.join(directory, "index.html");
+  try {
+    await assert.rejects(
+      verifyContaminatedBuildRecovery({
+        buildContaminated: () => writeFile(artifact, "contaminated", "utf8"),
+        assertContaminated: () => {
+          throw new Error("scan failed");
+        },
+        buildClean: () => Promise.reject(new Error("rebuild failed")),
+        verifyClean: () => Promise.reject(new Error("must not run")),
+        removeOutput: () => rm(directory, { recursive: true, force: true }),
+      }),
+      /scan failed/,
+    );
+    await assert.rejects(access(directory), { code: "ENOENT" });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a failed clean scan retries the build and leaves verified output", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "smoke-scan-recovery-"));
+  const artifact = path.join(directory, "index.html");
+  let cleanBuilds = 0;
+  let cleanScans = 0;
+  try {
+    await assert.rejects(
+      verifyContaminatedBuildRecovery({
+        buildContaminated: () => writeFile(artifact, "canary", "utf8"),
+        assertContaminated: () => Promise.resolve(),
+        buildClean: async () => {
+          cleanBuilds += 1;
+          await writeFile(artifact, `clean-${cleanBuilds}`, "utf8");
+        },
+        verifyClean: async () => {
+          cleanScans += 1;
+          if (cleanScans === 1) throw new Error("clean scan failed");
+          assert.equal(await readFile(artifact, "utf8"), "clean-2");
+        },
+        removeOutput: () => rm(directory, { recursive: true, force: true }),
+      }),
+      /clean scan failed/,
+    );
+    assert.equal(cleanBuilds, 2);
+    assert.equal(cleanScans, 2);
+    assert.equal(await readFile(artifact, "utf8"), "clean-2");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -160,18 +242,91 @@ setInterval(() => {}, 1000);
     assert.notEqual(parent.exitCode ?? parent.signalCode, null, "parent exit must be awaited");
   } finally {
     if (parent && isProcessRunning(parent.pid)) {
-      if (process.platform === "win32") {
-        const killer = spawn("taskkill", ["/PID", String(parent.pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        await new Promise((resolve) => killer.once("exit", resolve));
-      } else {
-        try {
-          process.kill(-parent.pid, "SIGKILL");
-        } catch {}
-      }
+      await terminateProcessTree(parent, { graceMs: 50, forceMs: 5_000 }).catch(() => {});
     }
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test(
+  "a Windows job cleans persistent descendants after the target leader exits",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "smoke-exited-leader-"));
+    const pidFile = path.join(directory, "descendants.json");
+    const childScript = path.join(directory, "child.mjs");
+    const leaderScript = path.join(directory, "leader.mjs");
+    let supervisor;
+    let pids = [];
+
+    try {
+      await writeFile(
+        childScript,
+        `import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import process from "node:process";
+const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+  stdio: "ignore",
+});
+writeFileSync(process.argv[2], JSON.stringify({
+  leader: Number(process.argv[3]),
+  child: process.pid,
+  grandchild: grandchild.pid,
+}));
+if (process.send) process.send("ready");
+setInterval(() => {}, 1000);
+`,
+        "utf8",
+      );
+      await writeFile(
+        leaderScript,
+        `import { spawn } from "node:child_process";
+import process from "node:process";
+const child = spawn(process.execPath, [process.argv[2], process.argv[3], String(process.pid)], {
+  stdio: ["ignore", "ignore", "ignore", "ipc"],
+});
+child.once("message", () => setTimeout(() => process.exit(0), 500));
+setTimeout(() => process.exit(124), 5000);
+`,
+        "utf8",
+      );
+
+      supervisor = spawnManagedProcess(
+        process.execPath,
+        [leaderScript, childScript, pidFile],
+        { stdio: "ignore", windowsHide: true },
+      );
+      const descendants = await waitFor("exited-leader process PIDs", async () => {
+        const parsed = JSON.parse(await readFile(pidFile, "utf8"));
+        return parsed.leader && parsed.child && parsed.grandchild ? parsed : undefined;
+      });
+      pids = [descendants.leader, descendants.child, descendants.grandchild];
+      assert.equal(
+        pids.every((pid) => isProcessRunning(pid)),
+        true,
+        "leader, child, and grandchild must all be observed before leader exit",
+      );
+
+      await waitFor("the target leader to exit", () => !isProcessRunning(descendants.leader));
+      await waitFor(
+        "the job-object supervisor to finish cleanup",
+        () => supervisor.exitCode !== null || supervisor.signalCode !== null,
+      );
+      await waitFor(
+        "every descendant of the exited leader to disappear",
+        () => pids.every((pid) => !isProcessRunning(pid)),
+      );
+    } finally {
+      if (supervisor && isProcessRunning(supervisor.pid)) {
+        await terminateProcessTree(supervisor, { forceMs: 5_000 }).catch(() => {});
+      }
+      for (const pid of pids) {
+        if (!isProcessRunning(pid)) continue;
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
