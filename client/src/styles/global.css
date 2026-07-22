@@ -317,6 +317,10 @@ label.generation-filter { display: inline-flex; align-items: center; gap: .35rem
 .generation-details { overflow: auto; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(18rem, .75fr); gap: clamp(1rem, 3vw, 2.5rem); padding: clamp(1rem, 2.5vw, 2rem); }
 .generation-details-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; }
 .generation-details-copy h2, .generation-details-copy h3, .generation-details-copy p { margin: 0; }
+.generation-details-facts { display: flex; flex-wrap: wrap; gap: .8rem 1.5rem; margin: 0; }
+.generation-details-facts div { display: grid; gap: .25rem; }
+.generation-details-facts dt { color: var(--muted); font: .62rem / 1.3 "DM Mono", monospace; text-transform: uppercase; }
+.generation-details-facts dd { margin: 0; color: #f6f8f5; font-weight: 700; }
 .generation-details-copy time, .generation-details-copy > p:not(.generation-prompt) { color: var(--muted); }
 .generation-prompt { white-space: pre-wrap; overflow-wrap: anywhere; color: #d5ddd8; line-height: 1.65; }
 .generation-view { border: 0; border-radius: .75rem; background: var(--acid); color: #121514; padding: .75rem 1rem; font-weight: 700; }

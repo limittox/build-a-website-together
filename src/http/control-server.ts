@@ -17,6 +17,7 @@ import { isReleaseId } from "../releases/release-catalog.js";
 import type { JobStore } from "../store/job-store.js";
 import { normalizeGenerationMetadata } from "../releases/generation-metadata.js";
 import type { ReleaseHistoryItem } from "../types.js";
+import { MAX_DURABLE_PROMPT_CODE_POINTS } from "../shared/contracts.js";
 import type {
   ControlConfigResponse,
   ControlStateResponse,
@@ -99,10 +100,12 @@ export function createControlServer(options: {
         .reverse();
       const items = await Promise.all(publishedJobs.map(async (job) => {
         const isAvailable = available.has(job.releaseId);
-        const manifest = isAvailable ? await archive.read(job.releaseId) : undefined;
+        const manifest = isAvailable
+          ? await archive.read(job.releaseId, job.id)
+          : undefined;
         const fallback = normalizeGenerationMetadata(job.prompt);
         const readyPath = manifest?.thumbnail.state === "ready"
-          ? await archive.readyThumbnailPath(job.releaseId)
+          ? await archive.readyThumbnailPath(job.releaseId, job.id)
           : undefined;
         return {
           jobId: job.id,
@@ -146,8 +149,14 @@ export function createControlServer(options: {
         response.status(404).end();
         return;
       }
-      const target = await archive.readyThumbnailPath(releaseId);
-      if (!target) {
+      const state = await store.snapshot();
+      const owningJob = state.jobs.find((job) =>
+        job.releaseId === releaseId &&
+        (job.status === "published" || job.status === "published_error"));
+      const thumbnail = owningJob
+        ? await archive.readReadyThumbnail(releaseId, owningJob.id)
+        : undefined;
+      if (!thumbnail) {
         response.setHeader("Cache-Control", "no-store");
         response.status(404).end();
         return;
@@ -155,16 +164,7 @@ export function createControlServer(options: {
       response.setHeader("Content-Type", "image/jpeg");
       response.setHeader("X-Content-Type-Options", "nosniff");
       response.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-      response.sendFile(target, { dotfiles: "allow" }, (error) => {
-        if (!error) return;
-        const code = (error as NodeJS.ErrnoException).code;
-        if (!response.headersSent && (code === "ENOENT" || code === "ENOTDIR")) {
-          response.setHeader("Cache-Control", "no-store");
-          response.status(404).end();
-          return;
-        }
-        next(error);
-      });
+      response.send(thumbnail);
     } catch (error) {
       next(error);
     }
@@ -183,9 +183,13 @@ export function createControlServer(options: {
         response.status(400).json({ error: "Write a prompt before submitting." });
         return;
       }
-      if (prompt.length > config.maxPromptLength) {
+      const promptLimit = Math.min(
+        config.maxPromptLength,
+        MAX_DURABLE_PROMPT_CODE_POINTS,
+      );
+      if (Array.from(prompt).length > promptLimit) {
         response.status(400).json({
-          error: `Prompts can contain at most ${config.maxPromptLength} characters.`,
+          error: `Prompts can contain at most ${promptLimit} characters.`,
         });
         return;
       }

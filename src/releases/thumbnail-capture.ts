@@ -1,5 +1,3 @@
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import { chromium, type Browser } from "playwright";
 import { isReleaseId } from "./release-catalog.js";
 
@@ -16,110 +14,6 @@ export interface PlaywrightThumbnailCaptureOptions {
 
 export type ResolveHostname = (hostname: string) => Promise<string[]>;
 
-const NETWORK_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
-
-function hostname(url: URL): string {
-  return url.hostname
-    .toLowerCase()
-    .replace(/^\[|\]$/gu, "")
-    .replace(/\.$/u, "");
-}
-
-function ipv4Parts(address: string): number[] | undefined {
-  const parts = address.split(".");
-  if (parts.length !== 4 || parts.some((part) => !/^\d+$/u.test(part))) {
-    return undefined;
-  }
-  const values = parts.map((part) => Number(part));
-  return values.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)
-    ? values
-    : undefined;
-}
-
-function isBlockedIpv4(address: string): boolean {
-  const parts = ipv4Parts(address);
-  if (!parts) return false;
-  const [first, second] = parts;
-  if (first === undefined || second === undefined) return false;
-
-  return first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 100 && second >= 64 && second <= 127) ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168);
-}
-
-function ipv6Parts(address: string): number[] | undefined {
-  const embeddedIpv4 = address.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/u);
-  let normalized = address;
-  if (embeddedIpv4) {
-    const ipv4 = ipv4Parts(embeddedIpv4[2]!);
-    if (!ipv4) return undefined;
-    normalized = `${embeddedIpv4[1]}${((ipv4[0]! << 8) | ipv4[1]!).toString(16)}:${((ipv4[2]! << 8) | ipv4[3]!).toString(16)}`;
-  }
-
-  const sections = normalized.split("::");
-  if (sections.length > 2) return undefined;
-  const left = sections[0] ? sections[0]!.split(":") : [];
-  const right = sections[1] ? sections[1]!.split(":") : [];
-  if (left.some((part) => !/^[0-9a-f]{1,4}$/iu.test(part)) ||
-      right.some((part) => !/^[0-9a-f]{1,4}$/iu.test(part))) {
-    return undefined;
-  }
-
-  if (sections.length === 1) {
-    return left.length === 8 ? left.map((part) => Number.parseInt(part, 16)) : undefined;
-  }
-  if (left.length + right.length >= 8) return undefined;
-  return [
-    ...left.map((part) => Number.parseInt(part, 16)),
-    ...Array<number>(8 - left.length - right.length).fill(0),
-    ...right.map((part) => Number.parseInt(part, 16)),
-  ];
-}
-
-function isBlockedIpv6(address: string): boolean {
-  const parts = ipv6Parts(address);
-  if (!parts || parts.length !== 8) return false;
-  if (parts.every((part) => part === 0) ||
-      (parts.slice(0, 7).every((part) => part === 0) && parts[7] === 1)) {
-    return true;
-  }
-  if ((parts[0]! & 0xfe00) === 0xfc00 || (parts[0]! & 0xffc0) === 0xfe80) {
-    return true;
-  }
-  if (parts.slice(0, 5).every((part) => part === 0) && parts[5] === 0xffff) {
-    return isBlockedIpv4([
-      parts[6]! >> 8,
-      parts[6]! & 0xff,
-      parts[7]! >> 8,
-      parts[7]! & 0xff,
-    ].join("."));
-  }
-  return false;
-}
-
-function isBlockedLiteralAddress(address: string): boolean {
-  const normalized = address.replace(/^\[|\]$/gu, "").toLowerCase();
-  if (isIP(normalized) === 4) return isBlockedIpv4(normalized);
-  if (isIP(normalized) === 6) return isBlockedIpv6(normalized);
-  return false;
-}
-
-function isBlockedResolvedAddress(address: string): boolean {
-  const normalized = address.replace(/^\[|\]$/gu, "").toLowerCase();
-  if (isIP(normalized) !== 0) return isBlockedLiteralAddress(normalized);
-  return true;
-}
-
-function isKnownBlockedHostname(value: string): boolean {
-  return value === "localhost" ||
-    value.endsWith(".localhost") ||
-    value === "metadata.google.internal";
-}
-
 function isAllowedNonNetworkProtocol(protocol: string): boolean {
   return protocol === "data:" || protocol === "blob:";
 }
@@ -133,38 +27,15 @@ export function isBlockedCaptureUrl(raw: string, allowedOrigin: string): boolean
   }
 
   if (isAllowedNonNetworkProtocol(url.protocol)) return false;
-  if (!NETWORK_PROTOCOLS.has(url.protocol)) return true;
-  if (url.origin === allowedOrigin) return false;
-
-  const destination = hostname(url);
-  return isKnownBlockedHostname(destination) || isBlockedLiteralAddress(destination);
-}
-
-async function resolveHostname(host: string): Promise<string[]> {
-  return (await lookup(host, { all: true, verbatim: true })).map(
-    (result) => result.address,
-  );
+  return url.origin !== allowedOrigin;
 }
 
 export async function isBlockedCaptureRequest(
   raw: string,
   allowedOrigin: string,
-  resolve: ResolveHostname = resolveHostname,
+  _resolve?: ResolveHostname,
 ): Promise<boolean> {
-  if (isBlockedCaptureUrl(raw, allowedOrigin)) return true;
-
-  const url = new URL(raw);
-  if (isAllowedNonNetworkProtocol(url.protocol) || url.origin === allowedOrigin) {
-    return false;
-  }
-
-  const destination = hostname(url);
-  if (isIP(destination) !== 0) return false;
-  try {
-    return (await resolve(destination)).some(isBlockedResolvedAddress);
-  } catch {
-    return true;
-  }
+  return isBlockedCaptureUrl(raw, allowedOrigin);
 }
 
 export class PlaywrightThumbnailCapture implements ThumbnailCapture {
@@ -189,21 +60,12 @@ export class PlaywrightThumbnailCapture implements ThumbnailCapture {
       viewport: { width: 960, height: 600 },
       deviceScaleFactor: 1,
       acceptDownloads: false,
+      serviceWorkers: "block",
     });
-    const resolutions = new Map<string, Promise<string[]>>();
-    const resolve = (host: string): Promise<string[]> => {
-      let result = resolutions.get(host);
-      if (!result) {
-        result = resolveHostname(host);
-        resolutions.set(host, result);
-      }
-      return result;
-    };
-
     try {
       await context.route("**/*", async (route) => {
         const url = new URL(route.request().url());
-        if (await isBlockedCaptureRequest(url.toString(), this.#allowedOrigin, resolve)) {
+        if (await isBlockedCaptureRequest(url.toString(), this.#allowedOrigin)) {
           await route.abort("blockedbyclient");
           return;
         }
@@ -216,14 +78,18 @@ export class PlaywrightThumbnailCapture implements ThumbnailCapture {
         await route.continue();
       });
       await context.routeWebSocket(/.*/, async (route) => {
-        if (await isBlockedCaptureRequest(route.url(), this.#allowedOrigin, resolve)) {
+        if (await isBlockedCaptureRequest(route.url(), this.#allowedOrigin)) {
           await route.close({ code: 1008, reason: "Blocked destination" });
           return;
         }
         route.connectToServer();
       });
       const page = await context.newPage();
+      context.on("page", (opened) => {
+        if (opened !== page) void opened.close();
+      });
       page.on("dialog", (dialog) => void dialog.dismiss());
+      page.on("download", (download) => void download.cancel());
       await page.goto(
         `${this.#allowedOrigin}/?release=${encodeURIComponent(releaseId)}`,
         {

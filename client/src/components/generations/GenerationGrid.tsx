@@ -29,12 +29,12 @@ export function GenerationGrid({
   error,
   onSelect,
 }: Props) {
-  const grid = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const focusedCard = useRef<{ releaseId: string; index: number } | undefined>(undefined);
 
   useLayoutEffect(() => {
     const previous = focusedCard.current;
-    const container = grid.current;
+    const container = results.current;
     if (!previous || !container) return;
 
     const cards = Array.from(
@@ -55,21 +55,26 @@ export function GenerationGrid({
     }
 
     const nearest = cards[previous.index] ?? cards.at(-1);
-    nearest?.focus();
+    (nearest ?? container).focus();
+    if (!nearest) focusedCard.current = undefined;
   }, [items]);
 
   return (
-    <div className="generation-results">
+    <div
+      ref={results}
+      className="generation-results"
+      aria-label="Generation results"
+      tabIndex={-1}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next && !event.currentTarget.contains(next)) {
+          focusedCard.current = undefined;
+        }
+      }}
+    >
       {items.length > 0 ? (
         <div
-          ref={grid}
           className="generation-grid"
-          onBlur={(event) => {
-            const next = event.relatedTarget;
-            if (next && !event.currentTarget.contains(next)) {
-              focusedCard.current = undefined;
-            }
-          }}
         >
           {items.map((item, index) => (
             <GenerationCard

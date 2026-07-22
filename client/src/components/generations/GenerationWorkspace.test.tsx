@@ -198,6 +198,52 @@ describe("GenerationWorkspace", () => {
     expect(screen.getByRole("button", { name: "Generation after" })).toHaveFocus();
   });
 
+  it("recovers focus when selected details disappear after refresh", async () => {
+    const user = userEvent.setup();
+    const before = item("before", { publishedAt: "2026-07-24T01:05:00.000Z" });
+    const focused = item("focused", { publishedAt: "2026-07-23T01:05:00.000Z" });
+    const after = item("after", { publishedAt: "2026-07-22T01:05:00.000Z" });
+    const { props, rerender } = renderWorkspace({ items: [before, focused, after] });
+
+    await user.click(screen.getByRole("button", { name: "Generation focused" }));
+    expect(screen.getByRole("heading", { name: "Generation focused" })).toHaveFocus();
+    rerender(<GenerationWorkspace {...props} items={[before, after]} />);
+
+    expect(screen.getByRole("button", { name: "Generation after" })).toHaveFocus();
+  });
+
+  it("focuses the results empty state when selected details or the focused last card disappear", async () => {
+    const user = userEvent.setup();
+    const only = item("only");
+    const first = renderWorkspace({ items: [only] });
+    await user.click(screen.getByRole("button", { name: "Generation only" }));
+
+    first.rerender(<GenerationWorkspace {...first.props} items={[]} />);
+    expect(screen.getByLabelText("Generation results")).toHaveFocus();
+    first.unmount();
+
+    const second = renderWorkspace({ items: [only] });
+    screen.getByRole("button", { name: "Generation only" }).focus();
+    second.rerender(<GenerationWorkspace {...second.props} items={[]} />);
+    expect(screen.getByLabelText("Generation results")).toHaveFocus();
+  });
+
+  it("does not recover disappearing details focus after focus intentionally leaves the modal", async () => {
+    const user = userEvent.setup();
+    const only = item("only");
+    const { props, rerender } = renderWorkspace({ items: [only] });
+    const external = document.createElement("button");
+    external.textContent = "External destination";
+    document.body.append(external);
+    await user.click(screen.getByRole("button", { name: "Generation only" }));
+    external.focus();
+
+    rerender(<GenerationWorkspace {...props} items={[]} />);
+
+    expect(external).toHaveFocus();
+    external.remove();
+  });
+
   it("does not reclaim focus after it deliberately leaves the grid", () => {
     const { props, rerender } = renderWorkspace();
     const external = document.createElement("button");

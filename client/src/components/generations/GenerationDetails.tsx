@@ -21,6 +21,16 @@ export function GenerationDetails({ item, headingRef, onClose, onView }: Props) 
         <button type="button" onClick={onClose}>Back to gallery</button>
         <h2 id="generation-details-heading" ref={headingRef} tabIndex={-1}>{item.title}</h2>
         <p>{categoryLabel(item.category)}</p>
+        <dl className="generation-details-facts">
+          <div>
+            <dt>Build status</dt>
+            <dd>{item.status === "published" ? "Working" : "Failed"}</dd>
+          </div>
+          <div>
+            <dt>Availability</dt>
+            <dd>{item.available ? "Available" : "Expired"}</dd>
+          </div>
+        </dl>
         <time dateTime={item.publishedAt}>
           {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
             new Date(item.publishedAt),

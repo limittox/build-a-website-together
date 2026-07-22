@@ -111,6 +111,7 @@ export class Publisher {
       );
     }
 
+    await this.#archive.prepareForPublication(releaseId);
     await this.#archive.writeInitial(releaseId, {
       jobId,
       prompt: metadata.prompt,

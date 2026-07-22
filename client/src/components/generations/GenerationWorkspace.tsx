@@ -37,6 +37,11 @@ export function GenerationWorkspace(props: Props) {
   const detailsHeading = useRef<HTMLHeadingElement>(null);
   const wasOpen = useRef(false);
   const restoreDetailsFocus = useRef<string | undefined>(undefined);
+  const detailsSource = useRef<{
+    releaseId: string;
+    index: number;
+  } | undefined>(undefined);
+  const focusInsideWorkspace = useRef(false);
   const visibleItems = useMemo(
     () => filterGenerations(props.items, filters),
     [filters, props.items],
@@ -46,13 +51,10 @@ export function GenerationWorkspace(props: Props) {
     : undefined;
 
   useEffect(() => {
-    if (detailsReleaseId && !detailsItem) setDetailsReleaseId(undefined);
-  }, [detailsItem, detailsReleaseId]);
-
-  useEffect(() => {
     if (!props.open) {
       setDetailsReleaseId(undefined);
       restoreDetailsFocus.current = undefined;
+      detailsSource.current = undefined;
     }
   }, [props.open]);
 
@@ -74,6 +76,21 @@ export function GenerationWorkspace(props: Props) {
     source?.focus();
     restoreDetailsFocus.current = undefined;
   }, [detailsItem, props.open]);
+
+  useLayoutEffect(() => {
+    if (!props.open || !detailsReleaseId || detailsItem || !workspace.current) return;
+    const source = detailsSource.current;
+    setDetailsReleaseId(undefined);
+    detailsSource.current = undefined;
+    if (!focusInsideWorkspace.current) return;
+
+    const cards = Array.from(
+      workspace.current.querySelectorAll<HTMLButtonElement>("button[data-release-id]"),
+    );
+    const target = cards[source?.index ?? 0] ?? cards.at(-1);
+    const results = workspace.current.querySelector<HTMLElement>(".generation-results");
+    (target ?? results)?.focus();
+  }, [detailsItem, detailsReleaseId, props.open, visibleItems]);
 
   useLayoutEffect(() => {
     if (!props.open) return;
@@ -117,6 +134,15 @@ export function GenerationWorkspace(props: Props) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="generation-workspace-title"
+      onFocusCapture={() => {
+        focusInsideWorkspace.current = true;
+      }}
+      onBlurCapture={(event) => {
+        const next = event.relatedTarget;
+        if (next && !event.currentTarget.contains(next)) {
+          focusInsideWorkspace.current = false;
+        }
+      }}
     >
       <header className="generation-workspace-header">
         <div>
@@ -152,7 +178,13 @@ export function GenerationWorkspace(props: Props) {
           allItemsCount={props.items.length}
           status={filters.status}
           loading={props.loading}
-          onSelect={(item) => setDetailsReleaseId(item.releaseId)}
+          onSelect={(item) => {
+            detailsSource.current = {
+              releaseId: item.releaseId,
+              index: visibleItems.findIndex((visible) => visible.releaseId === item.releaseId),
+            };
+            setDetailsReleaseId(item.releaseId);
+          }}
           {...(props.previewReleaseId ? { selectedReleaseId: props.previewReleaseId } : {})}
           {...(props.error !== undefined ? { error: props.error } : {})}
         />

@@ -17,6 +17,11 @@ export interface PromptComposerProps {
 const defaultMessage = "Every build goes live automatically.";
 const previewMessage = "Return to live before prompting a new change.";
 
+function capCodePoints(value: string, maximum: number): string {
+  const points = Array.from(value);
+  return points.length <= maximum ? value : points.slice(0, maximum).join("");
+}
+
 export const PromptComposer = forwardRef<HTMLTextAreaElement, PromptComposerProps>(
   function PromptComposer({ maxPromptLength, activity, previewing, onAccepted }, forwardedRef) {
     const [draft, setDraft] = useState("");
@@ -88,13 +93,15 @@ export const PromptComposer = forwardRef<HTMLTextAreaElement, PromptComposerProp
             id="prompt-input"
             name="prompt"
             rows={1}
-            maxLength={maxPromptLength}
             placeholder={"Turn this into a drawable canvas\u2026"}
             autoComplete="off"
             required
             disabled={previewing}
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => setDraft(capCodePoints(
+              event.target.value,
+              maxPromptLength,
+            ))}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();

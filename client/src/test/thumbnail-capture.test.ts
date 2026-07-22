@@ -19,24 +19,25 @@ describe("thumbnail capture network guard", () => {
     ["http://169.254.169.254/latest/meta-data", true],
     ["http://[::]/", true],
     ["http://[::1]/", true],
-    ["https://cdn.example.com/app.js", false],
+    ["https://cdn.example.com/app.js", true],
+    ["wss://cdn.example.com/socket", true],
     ["file:///etc/passwd", true],
     ["data:image/png;base64,AA==", false],
   ])("blocks %s: %s", (url, blocked) => {
     expect(isBlockedCaptureUrl(url, allowedOrigin)).toBe(blocked);
   });
 
-  it("rejects public-looking hostnames which resolve into a private network", async () => {
+  it("blocks external hosts before Chromium or an injected resolver can resolve them", async () => {
+    let resolutions = 0;
     await expect(isBlockedCaptureRequest(
-      "https://internal.example/",
+      "https://rebind.example/",
       allowedOrigin,
-      async () => ["10.20.30.40"],
+      async () => {
+        resolutions += 1;
+        return resolutions === 1 ? ["93.184.216.34"] : ["127.0.0.1"];
+      },
     )).resolves.toBe(true);
-    await expect(isBlockedCaptureRequest(
-      "https://public.example/",
-      allowedOrigin,
-      async () => ["93.184.216.34"],
-    )).resolves.toBe(false);
+    expect(resolutions).toBe(0);
   });
 
   it("rejects the IPv6 unspecified address before DNS resolution", async () => {

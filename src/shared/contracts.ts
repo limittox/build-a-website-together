@@ -27,6 +27,8 @@ export interface ControlStateResponse {
   jobs: PublicJob[];
 }
 
+export const MAX_DURABLE_PROMPT_CODE_POINTS = 8_000;
+
 export const GENERATION_CATEGORIES = [
   "game",
   "tool",
