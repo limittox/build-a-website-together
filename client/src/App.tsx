@@ -5,9 +5,11 @@ import type {
 } from "../../src/shared/contracts";
 import { errorMessage, getConfig, getState } from "./api/control-api";
 import { AppHeader } from "./components/AppHeader";
+import { GenerationPanel } from "./components/GenerationPanel";
 import { GeneratedSiteFrame } from "./components/GeneratedSiteFrame";
 import { PromptComposer } from "./components/PromptComposer";
 import { queuePresentation } from "./components/QueueStatus";
+import { useGenerationHistory } from "./hooks/useGenerationHistory";
 import { useQueueEvents } from "./hooks/useQueueEvents";
 
 export function withRelease(base: string, releaseId: string): string {
@@ -21,9 +23,11 @@ export function App() {
   const [state, setState] = useState<ControlStateResponse>();
   const [configError, setConfigError] = useState<string>();
   const [stateError, setStateError] = useState<string>();
+  const [historyOpen, setHistoryOpen] = useState(false);
   const stateRequest = useRef<Promise<void> | undefined>(undefined);
   const stateController = useRef<AbortController | undefined>(undefined);
   const historyToggle = useRef<HTMLButtonElement>(null);
+  const historyClose = useRef<HTMLButtonElement>(null);
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
 
   const refreshState = useCallback(() => {
@@ -50,7 +54,17 @@ export function App() {
     return request;
   }, []);
 
-  const connection = useQueueEvents(refreshState);
+  const history = useGenerationHistory(Boolean(config));
+  const refreshAll = useCallback(() => {
+    void refreshState();
+    void history.refresh();
+  }, [history.refresh, refreshState]);
+  const connection = useQueueEvents(refreshAll);
+
+  const closeHistory = useCallback((reason: "button" | "escape") => {
+    setHistoryOpen(false);
+    if (reason === "escape") historyToggle.current?.focus();
+  }, []);
 
   useEffect(() => {
     const configController = new AbortController();
@@ -84,9 +98,9 @@ export function App() {
       <GeneratedSiteFrame {...(liveUrl ? { src: liveUrl } : {})} />
       <main className="control-layer" aria-label="Build a Website Together">
         <AppHeader
-          historyOpen={false}
-          historyEnabled={false}
-          onHistoryToggle={() => undefined}
+          historyOpen={historyOpen}
+          historyEnabled={Boolean(config)}
+          onHistoryToggle={() => setHistoryOpen((open) => !open)}
           toggleRef={historyToggle}
           jobs={jobs}
           connection={connection}
@@ -107,6 +121,15 @@ export function App() {
             />
           ) : null}
         </div>
+        <GenerationPanel
+          open={historyOpen}
+          items={history.data?.items ?? []}
+          loading={history.loading}
+          closeButtonRef={historyClose}
+          onClose={closeHistory}
+          onSelect={() => undefined}
+          {...(history.error !== undefined ? { error: history.error } : {})}
+        />
       </main>
     </>
   );

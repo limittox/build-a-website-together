@@ -1,14 +1,17 @@
 import { StrictMode } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ControlConfigResponse,
   ControlStateResponse,
+  ReleaseHistoryResponse,
 } from "../../src/shared/contracts";
 import { App, withRelease } from "./App";
 
 const mocks = vi.hoisted(() => ({
   getConfig: vi.fn(),
+  getHistory: vi.fn(),
   getState: vi.fn(),
   stateChanged: undefined as (() => void) | undefined,
   connection: "connected" as "connecting" | "connected" | "reconnecting",
@@ -26,6 +29,7 @@ vi.mock("./api/control-api", () => ({
     error instanceof Error && error.message ? error.message : fallback ?? "Unexpected error"
   ),
   getConfig: mocks.getConfig,
+  getHistory: mocks.getHistory,
   getState: mocks.getState,
 }));
 
@@ -63,6 +67,22 @@ function state(currentReleaseId = "release-7"): ControlStateResponse {
   };
 }
 
+function history(currentReleaseId = "release-7"): ReleaseHistoryResponse {
+  return {
+    currentReleaseId,
+    historySiteUrl: "https://history.example/",
+    items: [{
+      jobId: "job-old",
+      releaseId: "release-old",
+      prompt: "Old generation",
+      status: "published",
+      publishedAt: "2026-07-22T01:00:00.000Z",
+      available: true,
+      current: false,
+    }],
+  };
+}
+
 async function settle<T>(pending: Deferred<T>, value: T): Promise<void> {
   await act(async () => {
     pending.resolve(value);
@@ -81,7 +101,9 @@ describe("App", () => {
   beforeEach(() => {
     cleanup();
     mocks.getConfig.mockReset();
+    mocks.getHistory.mockReset();
     mocks.getState.mockReset();
+    mocks.getHistory.mockResolvedValue(history());
     mocks.stateChanged = undefined;
     mocks.connection = "connected";
   });
@@ -166,6 +188,7 @@ describe("App", () => {
       mocks.stateChanged?.();
     });
     expect(mocks.getState).toHaveBeenCalledOnce();
+    expect(mocks.getHistory).toHaveBeenCalledOnce();
 
     await settle(activeStateRequest, state());
     const nextStateRequest = deferred<ControlStateResponse>();
@@ -174,9 +197,30 @@ describe("App", () => {
       void mocks.stateChanged?.();
     });
     expect(mocks.getState).toHaveBeenCalledTimes(2);
+    expect(mocks.getHistory).toHaveBeenCalledTimes(2);
 
     await settle(configRequest, config());
     await settle(nextStateRequest, state("release-8"));
+  });
+
+  it("opens the archive with close-button focus and restores toggle focus on Escape", async () => {
+    const configRequest = deferred<ControlConfigResponse>();
+    const stateRequest = deferred<ControlStateResponse>();
+    mocks.getConfig.mockReturnValueOnce(configRequest.promise);
+    mocks.getState.mockReturnValueOnce(stateRequest.promise);
+    const user = userEvent.setup();
+    render(<App />);
+    await settle(configRequest, config());
+    await settle(stateRequest, state());
+    const toggle = screen.getByRole("button", { name: "Ready History" });
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Close history" })).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
   });
 
   it.each([
@@ -209,6 +253,28 @@ describe("App", () => {
 
     expect(screen.getByText(expected)).toHaveAttribute("role", "status");
     expect(screen.queryByText(new RegExp(absent))).not.toBeInTheDocument();
+  });
+
+  it("keeps the live iframe, queue state, and composer available when history fails", async () => {
+    const configRequest = deferred<ControlConfigResponse>();
+    const stateRequest = deferred<ControlStateResponse>();
+    mocks.getConfig.mockReturnValueOnce(configRequest.promise);
+    mocks.getState.mockReturnValueOnce(stateRequest.promise);
+    mocks.getHistory.mockRejectedValueOnce(new Error("history unavailable"));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await settle(configRequest, config());
+    await settle(stateRequest, state());
+    await user.click(screen.getByRole("button", { name: "Ready History" }));
+
+    expect(await screen.findByText("history unavailable")).toBeInTheDocument();
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-7",
+    );
+    expect(screen.getAllByText("Say what should happen next.")).toHaveLength(2);
+    expect(screen.getByLabelText("Describe the next change")).toBeEnabled();
   });
 
   it("aborts active requests on unmount and ignores late resolutions", async () => {
