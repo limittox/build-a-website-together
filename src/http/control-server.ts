@@ -155,7 +155,7 @@ export function createControlServer(options: {
       response.setHeader("Content-Type", "image/jpeg");
       response.setHeader("X-Content-Type-Options", "nosniff");
       response.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-      response.sendFile(target, (error) => {
+      response.sendFile(target, { dotfiles: "allow" }, (error) => {
         if (!error) return;
         const code = (error as NodeJS.ErrnoException).code;
         if (!response.headersSent && (code === "ENOENT" || code === "ENOTDIR")) {

@@ -10,6 +10,8 @@ const { createControlServer } = await import("../dist/server/http/control-server
 const { createSiteServer } = await import("../dist/server/http/site-server.js");
 const { ReleaseArchiveStore } = await import("../dist/server/releases/release-archive-store.js");
 const { ReleaseCatalog } = await import("../dist/server/releases/release-catalog.js");
+const { Publisher } = await import("../dist/server/releases/publisher.js");
+const { ThumbnailWorker } = await import("../dist/server/releases/thumbnail-worker.js");
 const { JobStore } = await import("../dist/server/store/job-store.js");
 
 async function writeRelease(releaseId, marker) {
@@ -63,6 +65,20 @@ function close(server) {
   });
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
+async function assertNonCacheableThumbnail(origin, releaseId) {
+  const response = await fetch(`${origin}/api/history/${encodeURIComponent(releaseId)}/thumbnail`);
+  assert.equal(response.status, 404);
+  assert.match(response.headers.get("cache-control") || "", /(^|,\s*)no-store(?:,|$)/i);
+}
+
 function fetchWithHost(origin, requestPath, host, cookie) {
   const url = new URL(requestPath, origin);
   return new Promise((resolve, reject) => {
@@ -94,6 +110,8 @@ let server;
 let urlArchiveServer;
 let raceArchiveServer;
 let controlServer;
+let thumbnails;
+let releaseCapture;
 try {
   await writeRelease("initial", "initial");
   await writeRelease("release-old", "old");
@@ -162,13 +180,34 @@ try {
     historySiteUrl: "http://history.localhost",
     mockAgent: true,
   };
+  const catalog = new ReleaseCatalog(paths);
+  const archive = new ReleaseArchiveStore(paths);
+  const events = new EventEmitter();
+  const captureStarted = deferred();
+  releaseCapture = deferred();
+  thumbnails = new ThumbnailWorker({
+    archive,
+    events,
+    capture: {
+      async capture(releaseId) {
+        captureStarted.resolve(releaseId);
+        await releaseCapture.promise;
+        return Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+      },
+      async close() {},
+    },
+  });
+  const publisher = new Publisher(paths, catalog, {
+    maxReleases: 100,
+    maxStorageBytes: 5_000_000_000,
+  }, archive);
   controlServer = createServer(createControlServer({
     config,
     store,
     runner: { isRunning: false, kick() {} },
-    catalog: new ReleaseCatalog(paths),
-    archive: new ReleaseArchiveStore(paths),
-    events: new EventEmitter(),
+    catalog,
+    archive,
+    events,
   }));
   const controlPort = await listen(controlServer);
   const historyResponse = await fetch(`http://127.0.0.1:${controlPort}/api/history`);
@@ -181,6 +220,16 @@ try {
   assert.equal(payload.historySiteUrl, "http://history.localhost");
   assert.equal(payload.currentReleaseRevision, 2);
   assert.equal(JSON.stringify(payload).includes("buildLog"), false);
+  for (const item of payload.items) {
+    assert.equal(typeof item.title, "string");
+    assert.ok(item.title.length > 0);
+    assert.ok(["game", "tool", "art", "website", "experiment"].includes(item.category));
+    assert.ok(["pending", "ready", "failed", "unavailable"].includes(item.thumbnailState));
+  }
+  assert.equal(payload.items[0].thumbnailState, "pending");
+  assert.equal(payload.items[1].thumbnailState, "unavailable");
+  await assertNonCacheableThumbnail(`http://127.0.0.1:${controlPort}`, "release-current");
+  await assertNonCacheableThumbnail(`http://127.0.0.1:${controlPort}`, "release-expired");
   const stateResponse = await fetch(`http://127.0.0.1:${controlPort}/api/state`);
   assert.equal(stateResponse.status, 200);
   const statePayload = await stateResponse.json();
@@ -343,6 +392,90 @@ try {
   console.log("✓ asset queries cannot repin selection and duplicate cookies are rejected");
   console.log("✓ archive selection pins index and root-relative assets");
 
+  const publicationWorkspace = path.join(runtimeDirectory, "publication-workspace");
+  const publicationOutput = path.join(runtimeDirectory, "publication-output");
+  await mkdir(publicationWorkspace, { recursive: true });
+  await writeFile(path.join(publicationWorkspace, "source.txt"), "published source", "utf8");
+  await mkdir(publicationOutput, { recursive: true });
+  await writeFile(
+    path.join(publicationOutput, "index.html"),
+    "<!doctype html><h1>published before thumbnail</h1>",
+    "utf8",
+  );
+  const thumbnailJob = await store.enqueue("Publish before the screenshot becomes ready");
+  await store.updateJob(thumbnailJob.id, {
+    status: "running",
+    startedAt: "2026-07-21T00:05:00.000Z",
+  });
+  const publishedAt = "2026-07-21T00:06:00.000Z";
+  const publication = await publisher.publish(thumbnailJob.id, publicationWorkspace, {
+    ok: true,
+    log: "published for thumbnail smoke coverage",
+    outputDirectory: publicationOutput,
+  }, {
+    prompt: thumbnailJob.prompt,
+    title: "Published before preview",
+    category: "tool",
+    publishedAt,
+  });
+  await store.recordPublication(thumbnailJob.id, {
+    releaseId: publication.releaseId,
+    publishedError: publication.publishedError,
+    finishedAt: publishedAt,
+    summary: "Published before its preview capture completed.",
+    buildLog: "published for thumbnail smoke coverage",
+  });
+  events.emit("state_changed");
+  thumbnails.enqueue(publication.releaseId);
+  assert.equal(await captureStarted.promise, publication.releaseId);
+
+  const liveBeforeThumbnail = await fetchWithHost(origin, "/", "live.localhost");
+  assert.equal(liveBeforeThumbnail.status, 200);
+  assert.match(await liveBeforeThumbnail.text(), /published before thumbnail/);
+
+  const pendingHistoryResponse = await fetch(`http://127.0.0.1:${controlPort}/api/history`);
+  assert.equal(pendingHistoryResponse.status, 200);
+  const pendingHistory = await pendingHistoryResponse.json();
+  const pendingItem = pendingHistory.items.find((item) => item.releaseId === publication.releaseId);
+  assert.ok(pendingItem);
+  assert.equal(pendingItem.title, "Published before preview");
+  assert.equal(pendingItem.category, "tool");
+  assert.equal(pendingItem.thumbnailState, "pending");
+  await assertNonCacheableThumbnail(`http://127.0.0.1:${controlPort}`, publication.releaseId);
+
+  const thumbnailStateChanged = deferred();
+  events.once("state_changed", thumbnailStateChanged.resolve);
+  releaseCapture.resolve();
+  await thumbnailStateChanged.promise;
+  await thumbnails.idle();
+
+  const readyHistoryResponse = await fetch(`http://127.0.0.1:${controlPort}/api/history`);
+  assert.equal(readyHistoryResponse.status, 200);
+  const readyHistory = await readyHistoryResponse.json();
+  const readyItem = readyHistory.items.find((item) => item.releaseId === publication.releaseId);
+  assert.ok(readyItem);
+  assert.equal(readyItem.thumbnailState, "ready");
+  assert.equal(
+    readyItem.thumbnailUrl,
+    `/api/history/${encodeURIComponent(publication.releaseId)}/thumbnail`,
+  );
+  const readyThumbnail = await fetch(
+    `http://127.0.0.1:${controlPort}${readyItem.thumbnailUrl}`,
+  );
+  assert.equal(readyThumbnail.status, 200);
+  assert.equal(readyThumbnail.headers.get("content-type"), "image/jpeg");
+  assert.equal(readyThumbnail.headers.get("x-content-type-options"), "nosniff");
+  assert.match(
+    readyThumbnail.headers.get("cache-control") || "",
+    /public.*max-age=31536000.*immutable/i,
+  );
+  assert.deepEqual(
+    Buffer.from(await readyThumbnail.arrayBuffer()),
+    Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+  );
+  console.log("✓ publication is live before a controlled thumbnail capture becomes ready");
+  console.log("✓ history metadata and thumbnail HTTP contracts cover ready and unavailable states");
+
   const invalidResponse = await fetchWithHost(
     origin,
     "/?release=../../outside",
@@ -397,6 +530,8 @@ try {
   console.log("✓ partial deletion and send races expire the archive selection cleanly");
   console.log("✓ invalid and expired archive selections return 404");
 } finally {
+  releaseCapture?.resolve();
+  if (thumbnails) await thumbnails.close();
   if (controlServer) await close(controlServer);
   if (urlArchiveServer) await close(urlArchiveServer);
   if (raceArchiveServer) await close(raceArchiveServer);
