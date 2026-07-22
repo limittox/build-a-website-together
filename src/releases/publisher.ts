@@ -9,6 +9,10 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import type { BuildResult, PublishResult } from "../types.js";
+import {
+  type ReleaseRetentionLimits,
+  ReleaseCatalog,
+} from "./release-catalog.js";
 import type { RuntimePaths } from "../runtime/paths.js";
 
 function escapeHtml(value: string): string {
@@ -35,6 +39,7 @@ function shouldCopySource(workspace: string, source: string): boolean {
   const firstSegment = relative.split(path.sep)[0];
   return !new Set([
     ".build-home",
+    ".build-output",
     ".build-tmp",
     ".git",
     "dist",
@@ -60,9 +65,17 @@ function errorPage(log: string): string {
 
 export class Publisher {
   readonly #paths: RuntimePaths;
+  readonly #catalog: ReleaseCatalog;
+  readonly #retention: ReleaseRetentionLimits;
 
-  constructor(paths: RuntimePaths) {
+  constructor(
+    paths: RuntimePaths,
+    catalog: ReleaseCatalog,
+    retention: ReleaseRetentionLimits,
+  ) {
     this.#paths = paths;
+    this.#catalog = catalog;
+    this.#retention = retention;
   }
 
   async publish(
@@ -93,6 +106,10 @@ export class Publisher {
       "utf8",
     );
     await rename(temporaryPointer, this.#paths.currentReleaseFile);
+
+    await this.#catalog.prune(releaseId, this.#retention).catch((error: unknown) => {
+      console.warn("Could not prune old releases:", error);
+    });
 
     return { releaseId, publishedError: !buildResult.ok };
   }

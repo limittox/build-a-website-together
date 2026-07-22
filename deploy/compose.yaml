@@ -1,0 +1,105 @@
+name: build-a-website-together
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: build-a-website-together:local
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    group_add:
+      - "${DOCKER_GID}"
+    env_file:
+      - "${APP_ENV_FILE}"
+    environment:
+      NODE_ENV: production
+      CONTROL_PORT: "3000"
+      SITE_PORT: "4173"
+      PUBLIC_SITE_URL: "https://${LIVE_DOMAIN}"
+      HISTORY_SITE_URL: "https://${HISTORY_DOMAIN}"
+      HISTORY_DOMAIN: "${HISTORY_DOMAIN}"
+      RUNTIME_DIR: /app/runtime
+      BUILD_RUNNER: docker
+      BUILD_HOST_RUNTIME_DIR: "${HOST_RUNTIME_DIR}"
+      BUILD_DOCKER_IMAGE: node:22-bookworm-slim
+      BUILD_DOCKER_CPUS: "1"
+      BUILD_DOCKER_MEMORY: 1536m
+      BUILD_DOCKER_PIDS_LIMIT: "256"
+      BUILD_WORKSPACE_SIZE: 1g
+      MAX_RELEASE_BYTES: "100000000"
+      MAX_RELEASES: "100"
+      MAX_RELEASE_STORAGE_BYTES: "5000000000"
+      TRUST_PROXY_HOPS: "1"
+      DOCKER_CONFIG: /tmp/.docker
+    volumes:
+      - type: bind
+        source: "${HOST_RUNTIME_DIR}"
+        target: /app/runtime
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=128m,uid=1000,gid=1000,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - web
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      CONTROL_DOMAIN: "${CONTROL_DOMAIN}"
+      LIVE_DOMAIN: "${LIVE_DOMAIN}"
+      HISTORY_DOMAIN: "${HISTORY_DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - web
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  web:
+
+volumes:
+  caddy_data:
+  caddy_config:

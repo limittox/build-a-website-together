@@ -8,7 +8,13 @@ import express, {
 } from "express";
 import type { AppConfig } from "../config.js";
 import type { JobRunner } from "../queue/job-runner.js";
+import type { ReleaseCatalog } from "../releases/release-catalog.js";
 import type { JobStore } from "../store/job-store.js";
+import type {
+  Job,
+  ReleaseHistoryItem,
+  ReleaseHistoryResponse,
+} from "../types.js";
 import { RateLimiter } from "./rate-limiter.js";
 
 function requestIp(request: Request): string {
@@ -19,12 +25,16 @@ export function createControlServer(options: {
   config: AppConfig;
   store: JobStore;
   runner: JobRunner;
+  catalog: ReleaseCatalog;
   events: EventEmitter;
 }): Express {
-  const { config, store, runner, events } = options;
+  const { config, store, runner, catalog, events } = options;
   const limiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
   const app = express();
   app.disable("x-powered-by");
+  if (config.trustProxyHops > 0) {
+    app.set("trust proxy", config.trustProxyHops);
+  }
   app.use(express.json({ limit: "32kb" }));
 
   app.get("/health", (_request, response) => {
@@ -52,6 +62,38 @@ export function createControlServer(options: {
         return publicJob;
       });
       response.json({ ...state, jobs });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/history", async (_request, response, next) => {
+    try {
+      const state = await store.snapshot();
+      const available = await catalog.availableIds();
+      const items = state.jobs
+        .filter((job): job is Job & {
+          releaseId: string;
+          status: "published" | "published_error";
+        } =>
+          (job.status === "published" || job.status === "published_error") &&
+          typeof job.releaseId === "string")
+        .slice(-100)
+        .reverse()
+        .map((job): ReleaseHistoryItem => ({
+          jobId: job.id,
+          releaseId: job.releaseId,
+          prompt: job.prompt,
+          status: job.status,
+          publishedAt: job.finishedAt || job.createdAt,
+          available: available.has(job.releaseId),
+          current: state.currentReleaseId === job.releaseId,
+        }));
+      response.json({
+        currentReleaseId: state.currentReleaseId,
+        historySiteUrl: config.historySiteUrl,
+        items,
+      } satisfies ReleaseHistoryResponse);
     } catch (error) {
       next(error);
     }

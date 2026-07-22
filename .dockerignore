@@ -1,0 +1,11 @@
+.git
+.github
+.worktrees
+deploy/*.env
+dist
+docs
+node_modules
+runtime
+.env
+.env.*
+*.log

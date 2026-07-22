@@ -205,7 +205,10 @@ try {
 
   const controlResponse = await fetch(`${controlUrl}/`);
   assert.equal(controlResponse.status, 200);
-  assert.match(await controlResponse.text(), /id="prompt-input"/);
+  const controlHtml = await controlResponse.text();
+  assert.match(controlHtml, /id="prompt-input"/);
+  assert.match(controlHtml, /id="preview-banner"/);
+  assert.match(controlHtml, /id="back-to-live"/);
 
   const repair = await submit("repair the broken site as a calm green reading room");
   const repairResult = await waitForJob(repair.job.id);

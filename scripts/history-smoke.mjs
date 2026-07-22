@@ -1,0 +1,360 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { createServer, request as httpRequest } from "node:http";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-history-smoke-"));
+const { createControlServer } = await import("../dist/http/control-server.js");
+const { createSiteServer } = await import("../dist/http/site-server.js");
+const { ReleaseCatalog } = await import("../dist/releases/release-catalog.js");
+const { JobStore } = await import("../dist/store/job-store.js");
+
+async function writeRelease(releaseId, marker) {
+  const releaseDirectory = path.join(runtimeDirectory, "releases", releaseId);
+  await mkdir(path.join(releaseDirectory, "assets"), { recursive: true });
+  await writeFile(
+    path.join(releaseDirectory, "index.html"),
+    `<!doctype html><h1>${marker} index</h1><script src="/assets/app.js"></script>`,
+    "utf8",
+  );
+  await writeFile(path.join(releaseDirectory, "assets", "app.js"), `${marker} asset`, "utf8");
+}
+
+async function writeSizedRelease(releasesDirectory, releaseId, size, modifiedAt) {
+  const releaseDirectory = path.join(releasesDirectory, releaseId);
+  await mkdir(releaseDirectory, { recursive: true });
+  await writeFile(path.join(releaseDirectory, "payload.bin"), Buffer.alloc(size));
+  await utimes(releaseDirectory, modifiedAt, modifiedAt);
+}
+
+async function pruningFixture(name, releases) {
+  const root = path.join(runtimeDirectory, name);
+  const releasesDirectory = path.join(root, "releases");
+  await mkdir(releasesDirectory, { recursive: true });
+  for (const [index, [releaseId, size]] of releases.entries()) {
+    await writeSizedRelease(
+      releasesDirectory,
+      releaseId,
+      size,
+      new Date(`2026-07-21T00:00:${String(index).padStart(2, "0")}.000Z`),
+    );
+  }
+  return new ReleaseCatalog({ releases: releasesDirectory });
+}
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      const address = server.address();
+      if (typeof address === "object" && address) resolve(address.port);
+      else reject(new Error("Could not allocate a smoke-test port."));
+    });
+  });
+}
+
+function close(server) {
+  return new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+}
+
+function fetchWithHost(origin, requestPath, host, cookie) {
+  const url = new URL(requestPath, origin);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, {
+      headers: {
+        Host: host,
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+    }, (response) => {
+      let body = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => {
+        body += chunk;
+      });
+      response.once("end", () => {
+        resolve({
+          status: response.statusCode,
+          headers: response.headers,
+          text: async () => body,
+        });
+      });
+    });
+    request.once("error", reject);
+    request.end();
+  });
+}
+
+let server;
+let urlArchiveServer;
+let raceArchiveServer;
+let controlServer;
+try {
+  await writeRelease("initial", "initial");
+  await writeRelease("release-old", "old");
+  await writeRelease("release-current", "current");
+  await writeFile(
+    path.join(runtimeDirectory, "current-release.json"),
+    JSON.stringify({ releaseId: "release-current" }),
+    "utf8",
+  );
+
+  const paths = {
+    root: runtimeDirectory,
+    stateFile: path.join(runtimeDirectory, "state.json"),
+    currentReleaseFile: path.join(runtimeDirectory, "current-release.json"),
+    canonicalSource: path.join(runtimeDirectory, "site-source"),
+    workspaces: path.join(runtimeDirectory, "workspaces"),
+    releases: path.join(runtimeDirectory, "releases"),
+    seedSite: path.join(runtimeDirectory, "seed-site"),
+    seedRelease: path.join(runtimeDirectory, "seed-release"),
+  };
+
+  await writeFile(paths.stateFile, JSON.stringify({
+    version: 1,
+    currentReleaseId: "release-current",
+    jobs: [
+      {
+        id: "expired-job",
+        prompt: "Expired published site",
+        status: "published",
+        createdAt: "2026-07-21T00:00:00.000Z",
+        finishedAt: "2026-07-21T00:01:00.000Z",
+        releaseId: "release-expired",
+        buildLog: "do not expose this log",
+      },
+      {
+        id: "retained-job",
+        prompt: "Retained published site",
+        status: "published",
+        createdAt: "2026-07-21T00:02:00.000Z",
+        finishedAt: "2026-07-21T00:03:00.000Z",
+        releaseId: "release-current",
+        buildLog: "do not expose this log either",
+      },
+      {
+        id: "queued-job",
+        prompt: "Queued site",
+        status: "queued",
+        createdAt: "2026-07-21T00:04:00.000Z",
+      },
+    ],
+  }), "utf8");
+  const store = new JobStore(paths.stateFile);
+  await store.load();
+  const config = {
+    projectRoot: runtimeDirectory,
+    publicSiteUrl: "http://live.localhost",
+    maxPromptLength: 8_000,
+    rateLimitMax: 3,
+    rateLimitWindowMs: 60_000,
+    historySiteUrl: "http://history.localhost",
+    mockAgent: true,
+  };
+  controlServer = createServer(createControlServer({
+    config,
+    store,
+    runner: { isRunning: false, kick() {} },
+    catalog: new ReleaseCatalog(paths),
+    events: new EventEmitter(),
+  }));
+  const controlPort = await listen(controlServer);
+  const historyResponse = await fetch(`http://127.0.0.1:${controlPort}/api/history`);
+  assert.equal(historyResponse.status, 200);
+  const payload = await historyResponse.json();
+  assert.equal(payload.items.length, 2);
+  assert.equal(payload.items[0].available, true);
+  assert.equal(payload.items[1].available, false);
+  assert.equal(payload.items.some((item) => item.status === "queued"), false);
+  assert.equal(payload.historySiteUrl, "http://history.localhost");
+  assert.equal(JSON.stringify(payload).includes("buildLog"), false);
+
+  const countCatalog = await pruningFixture("prune-count", [
+    ["initial", 2],
+    ["release-current-count", 2],
+    ["release-oldest", 2],
+    ["release-older", 2],
+    ["release-newest", 2],
+  ]);
+  await countCatalog.prune("release-current-count", {
+    maxReleases: 3,
+    maxStorageBytes: 1_000,
+  });
+  assert.deepEqual(
+    [...await countCatalog.availableIds()].sort(),
+    ["initial", "release-current-count", "release-newest"],
+  );
+
+  const bytesCatalog = await pruningFixture("prune-bytes", [
+    ["initial", 2],
+    ["release-current-bytes", 2],
+    ["release-older-bytes", 3],
+    ["release-newest-bytes", 4],
+  ]);
+  await bytesCatalog.prune("release-current-bytes", {
+    maxReleases: 10,
+    maxStorageBytes: 8,
+  });
+  assert.deepEqual(
+    [...await bytesCatalog.availableIds()].sort(),
+    ["initial", "release-current-bytes", "release-newest-bytes"],
+  );
+
+  const protectedCatalog = await pruningFixture("prune-protected", [
+    ["initial", 2],
+    ["release-current-protected", 2],
+    ["release-newest-unprotected", 1],
+  ]);
+  await protectedCatalog.prune("release-current-protected", {
+    maxReleases: 1,
+    maxStorageBytes: 1,
+  });
+  assert.deepEqual(
+    [...await protectedCatalog.availableIds()].sort(),
+    ["initial", "release-current-protected"],
+  );
+  console.log("✓ release pruning enforces count and bytes while protecting initial/current");
+  console.log("✓ history API returns only published metadata and artifact availability");
+
+  server = createServer(createSiteServer(paths, {
+    historyDomain: "history.localhost",
+    secureHistoryCookie: false,
+  }));
+  const port = await listen(server);
+  const origin = `http://127.0.0.1:${port}`;
+
+  const liveResponse = await fetchWithHost(
+    origin,
+    "/?release=release-old",
+    "live.localhost",
+  );
+  assert.equal(liveResponse.status, 200);
+  assert.match(await liveResponse.text(), /current index/);
+  console.log("✓ live origin ignores archive selectors");
+
+  const archiveResponse = await fetchWithHost(
+    origin,
+    "/?release=release-old",
+    "history.localhost",
+  );
+  assert.equal(archiveResponse.status, 200);
+  assert.match(await archiveResponse.text(), /old index/);
+  const cookie = archiveResponse.headers["set-cookie"]
+    ?.find((value) => value.startsWith("archive_release_dev="));
+  assert.ok(cookie, "Archive selection should set a development archive cookie.");
+  const cookieHeader = cookie.split(";", 1)[0];
+
+  urlArchiveServer = createServer(createSiteServer(paths, {
+    historyDomain: "127.0.0.1",
+    secureHistoryCookie: true,
+  }));
+  const urlArchivePort = await listen(urlArchiveServer);
+  const urlArchiveResponse = await fetch(
+    `http://127.0.0.1:${urlArchivePort}/?release=release-old`,
+  );
+  assert.equal(urlArchiveResponse.status, 200);
+  assert.match(await urlArchiveResponse.text(), /old index/);
+  assert.match(
+    urlArchiveResponse.headers.get("set-cookie") || "",
+    /^__Host-archive_release=release-old; Path=\/; HttpOnly; SameSite=Lax; Secure$/,
+  );
+  assert.doesNotMatch(urlArchiveResponse.headers.get("set-cookie") || "", /Domain=/i);
+  console.log("✓ production selection uses a host-only __Host- cookie");
+
+  const assetResponse = await fetchWithHost(
+    origin,
+    "/assets/app.js",
+    "history.localhost",
+    cookieHeader,
+  );
+  assert.equal(assetResponse.status, 200);
+  assert.match(await assetResponse.text(), /old asset/);
+
+  const conflictingAssetResponse = await fetchWithHost(
+    origin,
+    "/assets/app.js?release=release-current",
+    "history.localhost",
+    cookieHeader,
+  );
+  assert.equal(conflictingAssetResponse.status, 200);
+  assert.match(await conflictingAssetResponse.text(), /old asset/);
+  assert.equal(conflictingAssetResponse.headers["set-cookie"], undefined);
+
+  const duplicateCookieResponse = await fetchWithHost(
+    origin,
+    "/assets/app.js",
+    "history.localhost",
+    `${cookieHeader}; archive_release_dev=release-current`,
+  );
+  assert.equal(duplicateCookieResponse.status, 404);
+  assert.match(
+    duplicateCookieResponse.headers["set-cookie"]?.[0] || "",
+    /^archive_release_dev=;.*Max-Age=0/,
+  );
+  console.log("✓ asset queries cannot repin selection and duplicate cookies are rejected");
+  console.log("✓ archive selection pins index and root-relative assets");
+
+  const invalidResponse = await fetchWithHost(
+    origin,
+    "/?release=../../outside",
+    "history.localhost",
+  );
+  assert.equal(invalidResponse.status, 404);
+
+  await rm(path.join(runtimeDirectory, "releases", "release-old"), {
+    recursive: true,
+    force: true,
+  });
+  const expiredResponse = await fetchWithHost(
+    origin,
+    "/",
+    "history.localhost",
+    cookieHeader,
+  );
+  assert.equal(expiredResponse.status, 404);
+  assert.match(expiredResponse.headers["set-cookie"]?.[0] || "", /Max-Age=0/);
+
+  await mkdir(path.join(runtimeDirectory, "releases", "release-partial"), {
+    recursive: true,
+  });
+  const partialResponse = await fetchWithHost(
+    origin,
+    "/missing-route",
+    "history.localhost",
+    "archive_release_dev=release-partial",
+  );
+  assert.equal(partialResponse.status, 404);
+  assert.match(partialResponse.headers["set-cookie"]?.[0] || "", /Max-Age=0/);
+  assert.match(await partialResponse.text(), /Archive unavailable/);
+
+  await writeRelease("release-race", "race");
+  raceArchiveServer = createServer(createSiteServer(paths, {
+    historyDomain: "history.localhost",
+    secureHistoryCookie: false,
+    beforeSendFile: async (target) => {
+      if (target.endsWith(path.join("assets", "app.js"))) await rm(target);
+    },
+  }));
+  const racePort = await listen(raceArchiveServer);
+  const raceResponse = await fetchWithHost(
+    `http://127.0.0.1:${racePort}`,
+    "/assets/app.js",
+    "history.localhost",
+    "archive_release_dev=release-race",
+  );
+  assert.equal(raceResponse.status, 404);
+  assert.match(raceResponse.headers["set-cookie"]?.[0] || "", /Max-Age=0/);
+  assert.match(await raceResponse.text(), /Archive unavailable/);
+  console.log("✓ partial deletion and send races expire the archive selection cleanly");
+  console.log("✓ invalid and expired archive selections return 404");
+} finally {
+  if (controlServer) await close(controlServer);
+  if (urlArchiveServer) await close(urlArchiveServer);
+  if (raceArchiveServer) await close(raceArchiveServer);
+  if (server) await close(server);
+  await rm(runtimeDirectory, { recursive: true, force: true });
+}

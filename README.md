@@ -85,6 +85,19 @@ Interrupted `running` jobs return to the queue when the server restarts.
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Rate-limit window |
 | `AGENT_MAX_TURNS` | `24` | Maximum model tool-call turns per job |
 | `BUILD_TIMEOUT_MS` | `120000` | Per-command install/build timeout |
+| `BUILD_RUNNER` | `local` | Use `docker` for disposable production builds |
+| `BUILD_HOST_RUNTIME_DIR` | empty | Host runtime path mounted into the app container |
+| `BUILD_DOCKER_IMAGE` | `node:22-bookworm-slim` | Disposable build image |
+| `BUILD_DOCKER_CPUS` | `1` | CPU limit for generated builds |
+| `BUILD_DOCKER_MEMORY` | `1536m` | Memory and swap limit for generated builds |
+| `BUILD_DOCKER_PIDS_LIMIT` | `256` | Process limit for generated builds |
+| `BUILD_WORKSPACE_SIZE` | `1g` | Size limit for the generated-build tmpfs |
+| `MAX_RELEASE_BYTES` | `100000000` | Maximum published static bundle size |
+| `MAX_RELEASES` | `100` | Maximum immutable releases retained on disk |
+| `MAX_RELEASE_STORAGE_BYTES` | `5000000000` | Maximum aggregate bytes retained by immutable releases |
+| `HISTORY_SITE_URL` | `http://history.localhost:4173` | Browser-visible immutable-generation archive origin |
+| `HISTORY_DOMAIN` | `history.localhost` | Hostname that selects immutable-generation archive serving |
+| `TRUST_PROXY_HOPS` | `0` | Trusted reverse-proxy hops for per-IP throttling |
 
 ## HTTP surface
 
@@ -92,24 +105,48 @@ Interrupted `running` jobs return to the queue when the server restarts.
 GET  /health          process health and agent mode
 GET  /api/config      browser-safe configuration
 GET  /api/state       current release and recent jobs
+GET  /api/history     published generation metadata and artifact availability
 POST /api/prompts     enqueue { "prompt": "..." }
 GET  /api/events      server-sent queue/release events
 ```
 
-The generated-site origin exposes only files from the current immutable release.
+The generated-site origin exposes only files from the current immutable release. The archive origin exposes selected retained releases; its host-only cookie pins each selected release for root-relative assets until the selection expires or is cleared.
 
 ## Verify the MVP
 
 ```powershell
 npm run typecheck
 npm run build
+npm run smoke:history
 npm run smoke
 ```
 
-The smoke run starts isolated local servers, queues two simultaneous prompts, verifies non-overlapping FIFO execution, checks a successful release, publishes a deliberate failure, and then repairs it through another prompt.
+The history smoke run checks archive selection, cookie isolation, expiry, pruning, and preview UI state. The main smoke run starts isolated local servers, queues two simultaneous prompts, verifies non-overlapping FIFO execution, checks a successful release, publishes a deliberate failure, and then repairs it through another prompt.
 
 ## Production boundary
 
-The local MVP runs dependency installation and builds as restricted child processes in temporary workspaces, with install scripts disabled, a scrubbed environment, isolated npm configuration, and wall-clock limits. Local child processes still share the host operating system and filesystem. Before exposing this to the public internet, move those commands into disposable containers or remote build workers with CPU, memory, network, filesystem, and credential isolation.
+Local development runs dependency installation and builds as restricted child processes in temporary workspaces, with install scripts disabled, a scrubbed environment, isolated npm configuration, and wall-clock limits.
+
+The bundled production stack uses disposable Docker containers. Each generated build receives a read-only source mount, a size-limited in-memory workspace, explicit CPU/memory/process/time limits, no host credentials, no Docker socket, and no network during the frontend build. Dependency installation has temporary network access with package scripts disabled. Only a validated, size-limited `dist/` directory is copied back to the application.
 
 The clean production scaling path is to replace the JSON `JobStore` with PostgreSQL and the in-process runner with Redis/BullMQ while retaining the same job and publishing interfaces. Serve the immutable control plane and generated site from separate domains.
+
+## Deploy to the OVH VPS
+
+The production configuration serves:
+
+- `https://build.yathuarul.xyz` as the permanent prompt and queue interface;
+- `https://live.yathuarul.xyz` as the mutable generated site;
+- `https://history.yathuarul.xyz` as the interactive, view-only generation archive.
+
+In Porkbun, add an `A` record named `history` pointing to `139.99.155.137`; the existing `build` and `live` records must also point to that address. Keep the OpenRouter settings in the repository-root `.env`; that file is transferred directly to `/etc/build-a-website-together/app.env` and is never included in Git or the application image.
+
+Selecting a generation previews it in the archive origin while keeping the prompt control plane intact. Previews are interactive but view-only: prompting stays disabled until **Back to live** returns the frame to the mutable site. Archive artifacts expire once the retained release set exceeds either 100 releases or 5 GB.
+
+From PowerShell on the deployment machine:
+
+```powershell
+.\scripts\deploy-vps.ps1
+```
+
+The script installs Docker and the firewall packages when needed, preserves runtime data across deployments, builds the application image, starts Caddy with automatic HTTPS, and verifies HTTPS for the control, live, and archive origins (including `?release=initial`). It retains the five latest application-source deployments. Generated-site releases have their own bounded retention inside `runtime/`.
