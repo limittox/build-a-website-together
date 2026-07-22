@@ -6,6 +6,7 @@ import type {
 import { errorMessage, getConfig, getState } from "./api/control-api";
 import { AppHeader } from "./components/AppHeader";
 import { GeneratedSiteFrame } from "./components/GeneratedSiteFrame";
+import { PromptComposer } from "./components/PromptComposer";
 import { queuePresentation } from "./components/QueueStatus";
 import { useQueueEvents } from "./hooks/useQueueEvents";
 
@@ -23,6 +24,7 @@ export function App() {
   const stateRequest = useRef<Promise<void> | undefined>(undefined);
   const stateController = useRef<AbortController | undefined>(undefined);
   const historyToggle = useRef<HTMLButtonElement>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement>(null);
 
   const refreshState = useCallback(() => {
     if (stateRequest.current && !stateController.current?.signal.aborted) {
@@ -93,6 +95,17 @@ export function App() {
           <p>{queueActivity}</p>
           {configError ? <p role="status">Configuration error: {configError}</p> : null}
           {stateError ? <p role="status">Queue error: {stateError}</p> : null}
+        </div>
+        <div className="bottom-controls">
+          {config ? (
+            <PromptComposer
+              ref={promptInputRef}
+              maxPromptLength={config.maxPromptLength}
+              activity={queueActivity}
+              previewing={false}
+              onAccepted={() => { void refreshState(); }}
+            />
+          ) : null}
         </div>
       </main>
     </>

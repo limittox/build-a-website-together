@@ -207,7 +207,7 @@ describe("App", () => {
       await fail(stateRequest, new Error("queue unavailable"));
     }
 
-    expect(screen.getByRole("status")).toHaveTextContent(expected);
+    expect(screen.getByText(expected)).toHaveAttribute("role", "status");
     expect(screen.queryByText(new RegExp(absent))).not.toBeInTheDocument();
   });
 
