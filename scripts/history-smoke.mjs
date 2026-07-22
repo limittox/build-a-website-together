@@ -8,6 +8,7 @@ import path from "node:path";
 const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-history-smoke-"));
 const { createControlServer } = await import("../dist/server/http/control-server.js");
 const { createSiteServer } = await import("../dist/server/http/site-server.js");
+const { ReleaseArchiveStore } = await import("../dist/server/releases/release-archive-store.js");
 const { ReleaseCatalog } = await import("../dist/server/releases/release-catalog.js");
 const { JobStore } = await import("../dist/server/store/job-store.js");
 
@@ -166,6 +167,7 @@ try {
     store,
     runner: { isRunning: false, kick() {} },
     catalog: new ReleaseCatalog(paths),
+    archive: new ReleaseArchiveStore(paths),
     events: new EventEmitter(),
   }));
   const controlPort = await listen(controlServer);
@@ -261,6 +263,13 @@ try {
   );
   assert.equal(liveResponse.status, 200);
   assert.match(await liveResponse.text(), /current index/);
+  const liveArchiveFileResponse = await fetchWithHost(
+    origin,
+    "/.archive/manifest.json",
+    "live.localhost",
+  );
+  assert.equal(liveArchiveFileResponse.status, 404);
+  assert.doesNotMatch(await liveArchiveFileResponse.text(), /current index/);
   console.log("✓ live origin ignores archive selectors");
 
   const archiveResponse = await fetchWithHost(
@@ -274,6 +283,15 @@ try {
     ?.find((value) => value.startsWith("archive_release_dev="));
   assert.ok(cookie, "Archive selection should set a development archive cookie.");
   const cookieHeader = cookie.split(";", 1)[0];
+  const historyArchiveFileResponse = await fetchWithHost(
+    origin,
+    "/.archive/manifest.json",
+    "history.localhost",
+    cookieHeader,
+  );
+  assert.equal(historyArchiveFileResponse.status, 404);
+  assert.doesNotMatch(await historyArchiveFileResponse.text(), /old index/);
+  console.log("✓ generated origins deny reserved archive files");
 
   urlArchiveServer = createServer(createSiteServer(paths, {
     historyDomain: "127.0.0.1",

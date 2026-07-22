@@ -8,13 +8,15 @@ import express, {
 } from "express";
 import type { AppConfig } from "../config.js";
 import type { JobRunner } from "../queue/job-runner.js";
+import {
+  type PublishedJob,
+  type ReleaseArchiveStore,
+} from "../releases/release-archive-store.js";
 import type { ReleaseCatalog } from "../releases/release-catalog.js";
+import { isReleaseId } from "../releases/release-catalog.js";
 import type { JobStore } from "../store/job-store.js";
 import { normalizeGenerationMetadata } from "../releases/generation-metadata.js";
-import type {
-  Job,
-  ReleaseHistoryItem,
-} from "../types.js";
+import type { ReleaseHistoryItem } from "../types.js";
 import type {
   ControlConfigResponse,
   ControlStateResponse,
@@ -33,9 +35,10 @@ export function createControlServer(options: {
   store: JobStore;
   runner: JobRunner;
   catalog: ReleaseCatalog;
+  archive: ReleaseArchiveStore;
   events: EventEmitter;
 }): Express {
-  const { config, store, runner, catalog, events } = options;
+  const { config, store, runner, catalog, archive, events } = options;
   const limiter = new RateLimiter(config.rateLimitMax, config.rateLimitWindowMs);
   const app = express();
   app.disable("x-powered-by");
@@ -88,29 +91,41 @@ export function createControlServer(options: {
     try {
       const state = await store.snapshot();
       const available = await catalog.availableIds();
-      const items = state.jobs
-        .filter((job): job is Job & {
-          releaseId: string;
-          status: "published" | "published_error";
-        } =>
+      const publishedJobs = state.jobs
+        .filter((job): job is PublishedJob =>
           (job.status === "published" || job.status === "published_error") &&
           typeof job.releaseId === "string")
         .slice(-100)
-        .reverse()
-        .map((job): ReleaseHistoryItem => {
-          const metadata = normalizeGenerationMetadata(job.prompt);
-          return {
-            jobId: job.id,
-            releaseId: job.releaseId,
-            prompt: job.prompt,
-            ...metadata,
-            status: job.status,
-            publishedAt: job.finishedAt || job.createdAt,
-            available: available.has(job.releaseId),
-            current: state.currentReleaseId === job.releaseId,
-            thumbnailState: available.has(job.releaseId) ? "pending" : "unavailable",
-          } satisfies ReleaseHistoryItem;
-        });
+        .reverse();
+      const items = await Promise.all(publishedJobs.map(async (job) => {
+        const isAvailable = available.has(job.releaseId);
+        const manifest = isAvailable ? await archive.read(job.releaseId) : undefined;
+        const fallback = normalizeGenerationMetadata(job.prompt);
+        const readyPath = manifest?.thumbnail.state === "ready"
+          ? await archive.readyThumbnailPath(job.releaseId)
+          : undefined;
+        return {
+          jobId: job.id,
+          releaseId: job.releaseId,
+          prompt: job.prompt,
+          title: manifest?.title ?? fallback.title,
+          category: manifest?.category ?? fallback.category,
+          status: job.status,
+          publishedAt: job.finishedAt || job.createdAt,
+          available: isAvailable,
+          current: state.currentReleaseId === job.releaseId,
+          thumbnailState: !isAvailable
+            ? "unavailable" as const
+            : readyPath
+              ? "ready" as const
+              : manifest?.thumbnail.state === "ready"
+                ? "failed" as const
+                : manifest?.thumbnail.state ?? "pending" as const,
+          ...(readyPath
+            ? { thumbnailUrl: `/api/history/${encodeURIComponent(job.releaseId)}/thumbnail` }
+            : {}),
+        } satisfies ReleaseHistoryItem;
+      }));
       const historyResponse = {
         currentReleaseId: state.currentReleaseId,
         currentReleaseRevision: state.currentReleaseRevision,
@@ -118,6 +133,38 @@ export function createControlServer(options: {
         items,
       } satisfies ReleaseHistoryResponse;
       response.json(historyResponse);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/history/:releaseId/thumbnail", async (request, response, next) => {
+    try {
+      const releaseId = request.params.releaseId;
+      if (!releaseId || !isReleaseId(releaseId)) {
+        response.setHeader("Cache-Control", "no-store");
+        response.status(404).end();
+        return;
+      }
+      const target = await archive.readyThumbnailPath(releaseId);
+      if (!target) {
+        response.setHeader("Cache-Control", "no-store");
+        response.status(404).end();
+        return;
+      }
+      response.setHeader("Content-Type", "image/jpeg");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      response.sendFile(target, (error) => {
+        if (!error) return;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (!response.headersSent && (code === "ENOENT" || code === "ENOTDIR")) {
+          response.setHeader("Cache-Control", "no-store");
+          response.status(404).end();
+          return;
+        }
+        next(error);
+      });
     } catch (error) {
       next(error);
     }

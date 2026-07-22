@@ -124,6 +124,10 @@ export function createSiteServer(
     next: NextFunction,
   ) => {
     try {
+      if (request.path === "/.archive" || request.path.startsWith("/.archive/")) {
+        response.status(404).type("text").send("Not found");
+        return;
+      }
       const isArchiveHost = request.hostname.toLowerCase() ===
         options.historyDomain.toLowerCase();
       const isArchiveEntryNavigation = isArchiveHost &&
