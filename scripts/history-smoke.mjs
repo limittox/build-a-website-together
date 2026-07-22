@@ -173,6 +173,21 @@ try {
   assert.equal(payload.historySiteUrl, "http://history.localhost");
   assert.equal(JSON.stringify(payload).includes("buildLog"), false);
 
+  const originalQueuePosition = store.queuePosition;
+  store.queuePosition = async () => undefined;
+  try {
+    const acceptedResponse = await fetch(`http://127.0.0.1:${controlPort}/api/prompts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "A prompt that leaves the queued set immediately" }),
+    });
+    assert.equal(acceptedResponse.status, 202);
+    const acceptedPayload = await acceptedResponse.json();
+    assert.equal(acceptedPayload.queuePosition, 1);
+  } finally {
+    store.queuePosition = originalQueuePosition;
+  }
+
   const countCatalog = await pruningFixture("prune-count", [
     ["initial", 2],
     ["release-current-count", 2],

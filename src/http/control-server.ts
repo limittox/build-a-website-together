@@ -134,10 +134,7 @@ export function createControlServer(options: {
       }
 
       const job = await store.enqueue(prompt);
-      const queuePosition = await store.queuePosition(job.id);
-      if (queuePosition === undefined) {
-        throw new Error("The newly enqueued job is missing from the queue.");
-      }
+      const queuePosition = await store.queuePosition(job.id) ?? 1;
       events.emit("state_changed");
       runner.kick();
       const promptResponse = { job, queuePosition } satisfies PromptAcceptedResponse;
