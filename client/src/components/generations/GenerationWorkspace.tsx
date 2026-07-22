@@ -112,6 +112,11 @@ export function GenerationWorkspace(props: Props) {
         (event.shiftKey ? last : first).focus();
         return;
       }
+      if (!focusable.includes(active as HTMLElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
       if (!event.shiftKey && active === last) {
         event.preventDefault();
         first.focus();

@@ -219,13 +219,19 @@ describe("GenerationWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Generation only" }));
 
     first.rerender(<GenerationWorkspace {...first.props} items={[]} />);
-    expect(screen.getByLabelText("Generation results")).toHaveFocus();
+    const detailsEmptyResults = screen.getByLabelText("Generation results");
+    expect(detailsEmptyResults).toHaveFocus();
+    fireEvent.keyDown(detailsEmptyResults, { key: "Tab" });
+    expect(screen.getByRole("button", { name: "Close archive" })).toHaveFocus();
     first.unmount();
 
     const second = renderWorkspace({ items: [only] });
     screen.getByRole("button", { name: "Generation only" }).focus();
     second.rerender(<GenerationWorkspace {...second.props} items={[]} />);
-    expect(screen.getByLabelText("Generation results")).toHaveFocus();
+    const cardEmptyResults = screen.getByLabelText("Generation results");
+    expect(cardEmptyResults).toHaveFocus();
+    fireEvent.keyDown(cardEmptyResults, { key: "Tab", shiftKey: true });
+    expect(screen.getByRole("button", { name: "Experiment" })).toHaveFocus();
   });
 
   it("does not recover disappearing details focus after focus intentionally leaves the modal", async () => {

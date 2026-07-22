@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -15,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Publisher } from "../../../src/releases/publisher";
 import {
   ReleaseArchiveStore,
+  MAX_RELEASE_ARCHIVE_MANIFEST_BYTES,
   type InitialReleaseArchiveMetadata,
 } from "../../../src/releases/release-archive-store";
 import { ReleaseCatalog } from "../../../src/releases/release-catalog";
@@ -113,6 +115,70 @@ describe("ReleaseArchiveStore", () => {
       ...metadata,
       prompt: `${atLimit}🙂`,
     })).rejects.toThrow("manifest metadata is invalid");
+  });
+
+  it("keeps worst-case escaped prompts readable through ready and failed states", async () => {
+    const { paths, store, releaseId } = await storeForRelease();
+    const controlPrompt = "\u0000".repeat(MAX_DURABLE_PROMPT_CODE_POINTS);
+    const manifestPath = path.join(
+      paths.releases,
+      releaseId,
+      ".archive",
+      "manifest.json",
+    );
+
+    await store.writeInitial(releaseId, { ...metadata, prompt: controlPrompt });
+    expect((await stat(manifestPath)).size).toBeLessThanOrEqual(
+      MAX_RELEASE_ARCHIVE_MANIFEST_BYTES,
+    );
+    expect((await store.read(releaseId))?.prompt).toBe(controlPrompt);
+
+    await store.writeThumbnail(releaseId, Buffer.from("worst-case jpeg"));
+    expect(await store.read(releaseId)).toMatchObject({
+      prompt: controlPrompt,
+      thumbnail: { state: "ready" },
+    });
+    expect(await store.readReadyThumbnail(releaseId)).toEqual(
+      Buffer.from("worst-case jpeg"),
+    );
+    expect((await stat(manifestPath)).size).toBeLessThanOrEqual(
+      MAX_RELEASE_ARCHIVE_MANIFEST_BYTES,
+    );
+
+    const failedReleaseId = "release-control-failed";
+    await mkdir(path.join(paths.releases, failedReleaseId));
+    await store.writeInitial(failedReleaseId, {
+      ...metadata,
+      prompt: controlPrompt,
+    });
+    await store.markThumbnailFailed(
+      failedReleaseId,
+      "\u0000".repeat(1_000),
+    );
+    expect(await store.read(failedReleaseId)).toMatchObject({
+      prompt: controlPrompt,
+      thumbnail: {
+        state: "failed",
+        lastError: "\u0000".repeat(1_000),
+      },
+    });
+    expect((await stat(path.join(
+      paths.releases,
+      failedReleaseId,
+      ".archive",
+      "manifest.json",
+    ))).size).toBeLessThanOrEqual(MAX_RELEASE_ARCHIVE_MANIFEST_BYTES);
+  });
+
+  it("rejects a manifest file above the serialized byte ceiling", async () => {
+    const { paths, store, releaseId } = await storeForRelease();
+    await store.writeInitial(releaseId, metadata);
+    await writeFile(
+      path.join(paths.releases, releaseId, ".archive", "manifest.json"),
+      Buffer.alloc(MAX_RELEASE_ARCHIVE_MANIFEST_BYTES + 1, 0x20),
+    );
+
+    await expect(store.read(releaseId)).resolves.toBeUndefined();
   });
 
   it("does not select a release if initial manifest persistence fails", async () => {

@@ -57,6 +57,10 @@ const MAX_JOB_ID_CHARACTERS = 128;
 const MAX_TITLE_CHARACTERS = 80;
 const MAX_ERROR_CHARACTERS = 1_000;
 const MAX_THUMBNAIL_BYTES = 10_000_000;
+// JSON may encode every schema-bounded code point as a six-byte `\uXXXX`
+// escape. Prompt (48 KiB), title/error/identities (< 9 KiB), and formatting
+// remain comfortably below this conservative, abuse-resistant ceiling.
+export const MAX_RELEASE_ARCHIVE_MANIFEST_BYTES = 128 * 1_024;
 const NO_FOLLOW = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
 const categories = new Set<string>(GENERATION_CATEGORIES);
 const thumbnailStates = new Set<ManifestThumbnailState>([
@@ -203,7 +207,7 @@ export class ReleaseArchiveStore {
       const contents = await this.#readTrustedFile(
         releaseId,
         "manifest.json",
-        MAX_DURABLE_PROMPT_CODE_POINTS * 4 + 16_384,
+        MAX_RELEASE_ARCHIVE_MANIFEST_BYTES,
       );
       if (!contents) return undefined;
       const parsed: unknown = JSON.parse(contents.toString("utf8"));
@@ -438,10 +442,14 @@ export class ReleaseArchiveStore {
     releaseId: string,
     value: ReleaseArchiveManifestV1,
   ): Promise<void> {
+    const serialized = `${JSON.stringify(value, null, 2)}\n`;
+    if (Buffer.byteLength(serialized, "utf8") > MAX_RELEASE_ARCHIVE_MANIFEST_BYTES) {
+      throw new Error("Release archive manifest exceeds its serialized byte limit.");
+    }
     await this.#writeFile(
       releaseId,
       "manifest.json",
-      `${JSON.stringify(value, null, 2)}\n`,
+      serialized,
       "utf8",
     );
   }
