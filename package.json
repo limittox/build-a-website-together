@@ -19,8 +19,9 @@
     "typecheck:client": "tsc -p client/tsconfig.json",
     "test": "vitest run --config client/vite.config.ts",
     "test:watch": "vitest --config client/vite.config.ts",
+    "browser:install": "playwright install chromium",
     "smoke": "node scripts/smoke.mjs",
-    "smoke:history": "node scripts/history-smoke.mjs && node scripts/history-ui-smoke.mjs"
+    "smoke:history": "node scripts/history-smoke.mjs"
   },
   "dependencies": {
     "dotenv": "^17.4.2",

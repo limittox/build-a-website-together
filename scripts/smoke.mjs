@@ -5,6 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { chromium } from "@playwright/test";
 
 const projectRoot = process.cwd();
 const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-smoke-"));
@@ -72,6 +73,7 @@ const controlUrl = `http://127.0.0.1:${controlPort}`;
 const siteUrl = `http://127.0.0.1:${sitePort}`;
 
 let serverOutput = "";
+let browser;
 const server = spawn(process.execPath, ["dist/server/index.js"], {
   cwd: projectRoot,
   env: {
@@ -172,6 +174,23 @@ try {
     return response.ok;
   });
 
+  const controlHtmlResponse = await fetch(`${controlUrl}/`);
+  assert.equal(controlHtmlResponse.status, 200);
+  assert.match(controlHtmlResponse.headers.get("cache-control") || "", /max-age=0/);
+  assert.ok(controlHtmlResponse.headers.get("etag"));
+  const controlHtml = await controlHtmlResponse.text();
+  assert.match(controlHtml, /<div id="root"><\/div>/);
+  const assetPaths = [...controlHtml.matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+)"/g)]
+    .map((match) => match[1]);
+  assert.ok(assetPaths.length > 0, "The Vite shell should reference built assets.");
+  for (const assetPath of assetPaths) {
+    const asset = await fetch(new URL(assetPath, controlUrl));
+    assert.equal(asset.status, 200);
+    assert.match(asset.headers.get("cache-control") || "", /max-age=0/);
+    assert.ok(asset.headers.get("etag"));
+    assert.doesNotMatch(await asset.text(), /OPENROUTER_API_KEY|must-not-reach-generated-builds/);
+  }
+
   const first = await submit("make the page a quiet lunar archive");
   const second = await submit("replace it with a bright citrus weather station");
   const firstResult = await waitForJob(first.job.id);
@@ -203,13 +222,6 @@ try {
   assert.match(brokenHtml, /build error|Unexpected|expected/i);
   console.log("✓ failed builds publish a readable error release");
 
-  const controlResponse = await fetch(`${controlUrl}/`);
-  assert.equal(controlResponse.status, 200);
-  const controlHtml = await controlResponse.text();
-  assert.match(controlHtml, /id="prompt-input"/);
-  assert.match(controlHtml, /id="preview-banner"/);
-  assert.match(controlHtml, /id="back-to-live"/);
-
   const repair = await submit("repair the broken site as a calm green reading room");
   const repairResult = await waitForJob(repair.job.id);
   assert.equal(repairResult.job.status, "published");
@@ -218,12 +230,35 @@ try {
     true,
   );
   console.log("✓ the permanent prompt plane survives and repairs a broken release");
+
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+  await page.goto(controlUrl);
+  await page.getByLabel("Describe the next change").fill("paint a browser smoke garden");
+  await page.getByRole("button", { name: "Build it" }).click();
+  const uiJob = await waitFor("the browser-submitted job", async () => {
+    const nextState = await json(`${controlUrl}/api/state`);
+    return nextState.jobs.find((job) => job.prompt === "paint a browser smoke garden");
+  });
+  await waitForJob(uiJob.id);
+  await page.getByRole("button", { name: /History/ }).click();
+  await page.locator(".history-item:not(.is-current):not(.is-expired)").first().click();
+  await page.getByRole("button", { name: "Back to live" }).waitFor();
+  assert.equal(await page.getByLabel("Describe the next change").isDisabled(), true);
+  await page.getByRole("button", { name: "Back to live" }).click();
+  assert.equal(await page.getByLabel("Describe the next change").isEnabled(), true);
+  await page.close();
+  console.log("✓ the production React UI submits, previews history, and returns live");
   console.log("\nMVP smoke verification passed.");
 } catch (error) {
   console.error(error);
   if (serverOutput) console.error(`\nServer output:\n${serverOutput}`);
   process.exitCode = 1;
 } finally {
-  await stopServer();
-  await rm(runtimeDirectory, { recursive: true, force: true });
+  try {
+    if (browser) await browser.close();
+  } finally {
+    await stopServer();
+    await rm(runtimeDirectory, { recursive: true, force: true });
+  }
 }

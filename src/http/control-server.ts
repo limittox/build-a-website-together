@@ -164,7 +164,7 @@ export function createControlServer(options: {
     });
   });
 
-  app.use(express.static(path.join(config.projectRoot, "public"), {
+  app.use(express.static(path.join(config.projectRoot, "dist", "client"), {
     etag: true,
     maxAge: 0,
   }));
