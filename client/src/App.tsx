@@ -57,8 +57,8 @@ export function App() {
   const history = useGenerationHistory(Boolean(config));
   const refreshAll = useCallback(() => {
     void refreshState();
-    void history.refresh();
-  }, [history.refresh, refreshState]);
+    if (config) void history.refresh();
+  }, [config, history.refresh, refreshState]);
   const connection = useQueueEvents(refreshAll);
 
   const closeHistory = useCallback((reason: "button" | "escape") => {

@@ -150,6 +150,36 @@ describe("GenerationPanel", () => {
     expect(screen.getByRole("button", { name: /Next generation/ })).toHaveFocus();
   });
 
+  it("does not reclaim focus after focus deliberately leaves the history list", () => {
+    const closeButtonRef = createRef<HTMLButtonElement>();
+    const props: ComponentProps<typeof GenerationPanel> = {
+      open: true,
+      items: [current, old],
+      loading: false,
+      closeButtonRef,
+      onClose: vi.fn(),
+      onSelect: vi.fn(),
+    };
+    const { rerender } = render(
+      <>
+        <button type="button">External control</button>
+        <GenerationPanel {...props} />
+      </>,
+    );
+    screen.getByRole("button", { name: /Old generation/ }).focus();
+    const external = screen.getByRole("button", { name: "External control" });
+    external.focus();
+
+    rerender(
+      <>
+        <button type="button">External control</button>
+        <GenerationPanel {...props} items={[{ ...current }, { ...old }]} />
+      </>,
+    );
+
+    expect(external).toHaveFocus();
+  });
+
   it("keeps unchanged release rows mounted by stable release ID when order changes", () => {
     const closeButtonRef = createRef<HTMLButtonElement>();
     const props: ComponentProps<typeof GenerationPanel> = {

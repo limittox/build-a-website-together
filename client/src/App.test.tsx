@@ -175,7 +175,7 @@ describe("App", () => {
       .toHaveAttribute("src", "https://fresh.example/?release=fresh-release");
   });
 
-  it("deduplicates overlapping state refresh triggers", async () => {
+  it("deduplicates state refreshes and gates history refreshes until config loads", async () => {
     const configRequest = deferred<ControlConfigResponse>();
     const activeStateRequest = deferred<ControlStateResponse>();
     mocks.getConfig.mockReturnValueOnce(configRequest.promise);
@@ -188,7 +188,7 @@ describe("App", () => {
       mocks.stateChanged?.();
     });
     expect(mocks.getState).toHaveBeenCalledOnce();
-    expect(mocks.getHistory).toHaveBeenCalledOnce();
+    expect(mocks.getHistory).not.toHaveBeenCalled();
 
     await settle(activeStateRequest, state());
     const nextStateRequest = deferred<ControlStateResponse>();
@@ -197,10 +197,20 @@ describe("App", () => {
       void mocks.stateChanged?.();
     });
     expect(mocks.getState).toHaveBeenCalledTimes(2);
-    expect(mocks.getHistory).toHaveBeenCalledTimes(2);
+    expect(mocks.getHistory).not.toHaveBeenCalled();
 
     await settle(configRequest, config());
+    expect(mocks.getHistory).toHaveBeenCalledOnce();
     await settle(nextStateRequest, state("release-8"));
+
+    const finalStateRequest = deferred<ControlStateResponse>();
+    mocks.getState.mockReturnValueOnce(finalStateRequest.promise);
+    act(() => {
+      void mocks.stateChanged?.();
+    });
+    expect(mocks.getState).toHaveBeenCalledTimes(3);
+    expect(mocks.getHistory).toHaveBeenCalledTimes(2);
+    await settle(finalStateRequest, state("release-9"));
   });
 
   it("opens the archive with close-button focus and restores toggle focus on Escape", async () => {

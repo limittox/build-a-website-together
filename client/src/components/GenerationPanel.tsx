@@ -36,7 +36,15 @@ export function GenerationPanel(props: Props) {
     const previous = focusedRow.current;
     const container = list.current;
     if (!props.open || !previous || !container) return;
-    if (document.activeElement === props.closeButtonRef.current) return;
+    const activeElement = document.activeElement;
+    if (
+      activeElement &&
+      activeElement !== document.body &&
+      !container.contains(activeElement)
+    ) {
+      focusedRow.current = undefined;
+      return;
+    }
     const children = Array.from(container.children);
     const buttons = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button[data-release-id]"),
@@ -82,7 +90,20 @@ export function GenerationPanel(props: Props) {
           ×
         </button>
       </div>
-      <div className="history-list" ref={list}>
+      <div
+        className="history-list"
+        ref={list}
+        onBlur={(event) => {
+          const next = event.relatedTarget;
+          if (
+            next &&
+            next !== document.body &&
+            !event.currentTarget.contains(next)
+          ) {
+            focusedRow.current = undefined;
+          }
+        }}
+      >
         {props.items.map((item, index) => (
           <GenerationRow
             key={item.releaseId}
