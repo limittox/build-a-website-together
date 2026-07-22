@@ -46,8 +46,11 @@ services:
       - /tmp:rw,nosuid,nodev,noexec,size=128m,uid=1000,gid=1000,mode=0700
     cap_drop:
       - ALL
+    cap_add:
+      - SYS_CHROOT
     security_opt:
       - no-new-privileges:true
+      - seccomp:./chromium-seccomp.json
     healthcheck:
       test:
         - CMD

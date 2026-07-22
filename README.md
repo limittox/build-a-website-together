@@ -158,6 +158,8 @@ Local development runs dependency installation and builds as restricted child pr
 
 The bundled production stack uses disposable Docker containers. Each generated build receives a read-only source mount, a size-limited in-memory workspace, explicit CPU/memory/process/time limits, no host credentials, no Docker socket, and no network during the frontend build. Dependency installation has temporary network access with package scripts disabled. Only a validated, size-limited `dist/` directory is copied back to the application.
 
+The unprivileged application container keeps Chromium's sandbox enabled. `deploy/chromium-seccomp.json` is the verbatim Playwright v1.61.1 [official Docker seccomp profile](https://raw.githubusercontent.com/microsoft/playwright/v1.61.1/utils/docker/seccomp_profile.json); it retains Docker's default syscall policy while allowing the user-namespace operations Chromium needs. Compose applies that profile alongside `no-new-privileges`, a read-only root filesystem, and the `node` user. It drops every capability, then narrowly restores only `SYS_CHROOT`, which Chromium requires to establish its own sandbox; it does not grant `SYS_ADMIN`. Keep the profile tag aligned with the lockfile-pinned Playwright version.
+
 The clean production scaling path is to replace the JSON `JobStore` with PostgreSQL and the in-process runner with Redis/BullMQ while retaining the same job and publishing interfaces. Serve the immutable control plane and generated site from separate domains.
 
 ## Deploy to the OVH VPS
