@@ -83,7 +83,8 @@ function ipv6Parts(address: string): number[] | undefined {
 function isBlockedIpv6(address: string): boolean {
   const parts = ipv6Parts(address);
   if (!parts || parts.length !== 8) return false;
-  if (parts.slice(0, 7).every((part) => part === 0) && parts[7] === 1) {
+  if (parts.every((part) => part === 0) ||
+      (parts.slice(0, 7).every((part) => part === 0) && parts[7] === 1)) {
     return true;
   }
   if ((parts[0]! & 0xfe00) === 0xfc00 || (parts[0]! & 0xffc0) === 0xfe80) {

@@ -17,6 +17,7 @@ describe("thumbnail capture network guard", () => {
     ["http://172.16.0.4/", true],
     ["http://192.168.1.4/", true],
     ["http://169.254.169.254/latest/meta-data", true],
+    ["http://[::]/", true],
     ["http://[::1]/", true],
     ["https://cdn.example.com/app.js", false],
     ["file:///etc/passwd", true],
@@ -36,5 +37,15 @@ describe("thumbnail capture network guard", () => {
       allowedOrigin,
       async () => ["93.184.216.34"],
     )).resolves.toBe(false);
+  });
+
+  it("rejects the IPv6 unspecified address before DNS resolution", async () => {
+    await expect(isBlockedCaptureRequest(
+      "http://[::]/",
+      allowedOrigin,
+      async () => {
+        throw new Error("The literal address should not be resolved.");
+      },
+    )).resolves.toBe(true);
   });
 });
