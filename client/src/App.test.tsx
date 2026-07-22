@@ -347,6 +347,62 @@ describe("App", () => {
     );
   });
 
+  it("never rolls newer retained state back when state fails and older history settles", async () => {
+    const olderHistory = deferred<ReleaseHistoryResponse>();
+    mocks.getState
+      .mockResolvedValueOnce(state("release-state-newest", 5))
+      .mockRejectedValueOnce(new Error("queue refresh failed"));
+    mocks.getHistory
+      .mockResolvedValueOnce(history("release-history-old", 3))
+      .mockReturnValueOnce(olderHistory.promise);
+    render(<App />);
+    const source = latestSource();
+
+    await waitFor(() => expect(screen.getByTitle("The shared generated website"))
+      .toHaveAttribute(
+        "src",
+        "https://site.example/live?theme=dark&release=release-state-newest",
+      ));
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
+
+    await emitStateChanged(source);
+    expect(await screen.findByText("Shared queue temporarily unavailable."))
+      .toBeVisible();
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-state-newest",
+    );
+
+    await settle(olderHistory, history("release-history-still-older", 4));
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-state-newest",
+    );
+  });
+
+  it("chooses state deterministically when retained payload revisions are equal", async () => {
+    mocks.getState
+      .mockResolvedValueOnce(state("release-state", 6))
+      .mockRejectedValueOnce(new Error("queue refresh failed"));
+    mocks.getHistory.mockResolvedValue(history("release-history", 6));
+    render(<App />);
+    const source = latestSource();
+
+    await waitFor(() => expect(screen.getByTitle("The shared generated website"))
+      .toHaveAttribute(
+        "src",
+        "https://site.example/live?theme=dark&release=release-state",
+      ));
+    await emitStateChanged(source);
+    expect(await screen.findByText("Shared queue temporarily unavailable."))
+      .toBeVisible();
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledTimes(2));
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-state",
+    );
+  });
+
   it("shows configuration failure copy while leaving the incomplete shell inert", async () => {
     mocks.getConfig.mockRejectedValue(new Error("configuration unavailable"));
     render(<App />);

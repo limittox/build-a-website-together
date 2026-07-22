@@ -103,17 +103,9 @@ export function App() {
   }, [refreshState]);
 
   const jobs = state?.jobs ?? [];
-  const historyHasNewerLiveRelease = Boolean(
-    history.data && state &&
-    history.data.currentReleaseRevision > state.currentReleaseRevision,
-  );
-  const historyHasCurrentSuccessfulSnapshot = Boolean(
-    history.data && stateError && !history.error,
-  );
   const liveReleaseId = history.data && (
     !state ||
-    historyHasNewerLiveRelease ||
-    historyHasCurrentSuccessfulSnapshot
+    history.data.currentReleaseRevision > state.currentReleaseRevision
   )
     ? history.data.currentReleaseId
     : state?.currentReleaseId;
