@@ -158,6 +158,8 @@ rm -f "${archive}" "${uploaded_env}"
 echo "Deployment is healthy."
 '@
 
+  $remoteScript = $remoteScript.Replace("`r`n", "`n")
+
   $invocation = "bash -s -- '$ControlDomain' '$LiveDomain' '$HistoryDomain' '$SshUser'"
   $remoteScript | & ssh -i $IdentityFile -o BatchMode=yes $remote $invocation
   if ($LASTEXITCODE -ne 0) {
