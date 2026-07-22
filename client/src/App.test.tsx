@@ -132,10 +132,15 @@ function historyItem(
     jobId: `job-${releaseId}`,
     releaseId,
     prompt,
+    title: prompt,
+    category: "experiment",
     status: "published",
     publishedAt: "2026-07-22T01:00:00.000Z",
     available: true,
     current: false,
+    thumbnailState: overrides.thumbnailState ?? (overrides.available === false
+      ? "unavailable"
+      : "pending"),
     ...overrides,
   };
 }

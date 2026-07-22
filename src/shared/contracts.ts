@@ -27,14 +27,35 @@ export interface ControlStateResponse {
   jobs: PublicJob[];
 }
 
+export const GENERATION_CATEGORIES = [
+  "game",
+  "tool",
+  "art",
+  "website",
+  "experiment",
+] as const;
+
+export type GenerationCategory = typeof GENERATION_CATEGORIES[number];
+
+export interface GenerationMetadata {
+  title: string;
+  category: GenerationCategory;
+}
+
+export type ThumbnailState = "pending" | "ready" | "failed" | "unavailable";
+
 export interface ReleaseHistoryItem {
   jobId: string;
   releaseId: string;
   prompt: string;
+  title: string;
+  category: GenerationCategory;
   status: "published" | "published_error";
   publishedAt: string;
   available: boolean;
   current: boolean;
+  thumbnailState: ThumbnailState;
+  thumbnailUrl?: string;
 }
 
 export interface ReleaseHistoryResponse {

@@ -10,6 +10,7 @@ import type { AppConfig } from "../config.js";
 import type { JobRunner } from "../queue/job-runner.js";
 import type { ReleaseCatalog } from "../releases/release-catalog.js";
 import type { JobStore } from "../store/job-store.js";
+import { normalizeGenerationMetadata } from "../releases/generation-metadata.js";
 import type {
   Job,
   ReleaseHistoryItem,
@@ -96,15 +97,20 @@ export function createControlServer(options: {
           typeof job.releaseId === "string")
         .slice(-100)
         .reverse()
-        .map((job): ReleaseHistoryItem => ({
-          jobId: job.id,
-          releaseId: job.releaseId,
-          prompt: job.prompt,
-          status: job.status,
-          publishedAt: job.finishedAt || job.createdAt,
-          available: available.has(job.releaseId),
-          current: state.currentReleaseId === job.releaseId,
-        }));
+        .map((job): ReleaseHistoryItem => {
+          const metadata = normalizeGenerationMetadata(job.prompt);
+          return {
+            jobId: job.id,
+            releaseId: job.releaseId,
+            prompt: job.prompt,
+            ...metadata,
+            status: job.status,
+            publishedAt: job.finishedAt || job.createdAt,
+            available: available.has(job.releaseId),
+            current: state.currentReleaseId === job.releaseId,
+            thumbnailState: available.has(job.releaseId) ? "pending" : "unavailable",
+          } satisfies ReleaseHistoryItem;
+        });
       const historyResponse = {
         currentReleaseId: state.currentReleaseId,
         currentReleaseRevision: state.currentReleaseRevision,

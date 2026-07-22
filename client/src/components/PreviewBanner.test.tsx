@@ -8,10 +8,13 @@ function item(prompt: string): ReleaseHistoryItem {
     jobId: "job-old",
     releaseId: "release-old",
     prompt,
+    title: prompt,
+    category: "experiment",
     status: "published",
     publishedAt: "2026-07-22T01:05:00.000Z",
     available: true,
     current: false,
+    thumbnailState: "pending",
   };
 }
 
