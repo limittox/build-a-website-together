@@ -18,6 +18,7 @@ import type {
   ControlConfigResponse,
   ControlStateResponse,
   PromptAcceptedResponse,
+  PromptRequest,
   ReleaseHistoryResponse,
 } from "../shared/contracts.js";
 import { RateLimiter } from "./rate-limiter.js";
@@ -107,7 +108,11 @@ export function createControlServer(options: {
     }
   });
 
-  app.post("/api/prompts", async (request, response, next) => {
+  app.post("/api/prompts", async (
+    request: Request<Record<string, never>, unknown, PromptRequest>,
+    response,
+    next,
+  ) => {
     try {
       const prompt = typeof request.body?.prompt === "string"
         ? request.body.prompt.trim()

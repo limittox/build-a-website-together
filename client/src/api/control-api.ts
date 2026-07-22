@@ -2,6 +2,7 @@ import type {
   ControlConfigResponse,
   ControlStateResponse,
   PromptAcceptedResponse,
+  PromptRequest,
   ReleaseHistoryResponse,
 } from "../../../src/shared/contracts";
 
@@ -49,10 +50,11 @@ export function submitPrompt(
   prompt: string,
   signal?: AbortSignal,
 ): Promise<PromptAcceptedResponse> {
+  const promptRequest = { prompt } satisfies PromptRequest;
   return requestJson("/api/prompts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify(promptRequest),
     signal: signal ?? null,
   });
 }

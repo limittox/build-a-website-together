@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { PromptRequest } from "../../../src/shared/contracts";
 import { getConfig, submitPrompt } from "./control-api";
 
 describe("control-api", () => {
@@ -18,6 +19,26 @@ describe("control-api", () => {
       { status: 429 },
     )));
     await expect(submitPrompt("change it")).rejects.toThrow("Try again in 10 seconds.");
+  });
+
+  it("serializes the shared prompt request contract", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      job: {
+        id: "job-1",
+        prompt: "change it",
+        status: "queued",
+        createdAt: "2026-07-22T00:00:00.000Z",
+      },
+      queuePosition: 1,
+    }), { status: 202 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const expectedRequest = { prompt: "change it" } satisfies PromptRequest;
+
+    await submitPrompt(expectedRequest.prompt);
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/prompts", expect.objectContaining({
+      body: JSON.stringify(expectedRequest),
+    }));
   });
 
   it("normalizes a non-JSON error", async () => {

@@ -42,6 +42,10 @@ export interface ReleaseHistoryResponse {
   items: ReleaseHistoryItem[];
 }
 
+export interface PromptRequest {
+  prompt: string;
+}
+
 export interface PromptAcceptedResponse {
   job: PublicJob;
   queuePosition: number;

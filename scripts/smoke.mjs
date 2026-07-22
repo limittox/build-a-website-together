@@ -1,13 +1,25 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { chromium } from "@playwright/test";
+import dotenv from "dotenv";
+import { build as viteBuild } from "vite";
+import {
+  createClientCanaryPlugin,
+  scanBuildDirectory,
+  spawnManagedProcess,
+  terminateProcessTree,
+} from "./smoke-helpers.mjs";
+
+dotenv.config({ quiet: true });
 
 const projectRoot = process.cwd();
+const generatedBuildCanary = "must-not-reach-generated-builds";
+const clientBuildCanaryName = "VITE_SMOKE_CLIENT_BUILD_CANARY";
 
 async function verifyBuildSecretsAreScrubbed(runtimeDirectory, runBuild) {
   const workspace = path.join(runtimeDirectory, "secret-probe");
@@ -31,7 +43,7 @@ await writeFile("dist/index.html", process.env.OPENROUTER_API_KEY || "absent");
   );
 
   const previous = process.env.OPENROUTER_API_KEY;
-  process.env.OPENROUTER_API_KEY = "must-not-reach-generated-builds";
+  process.env.OPENROUTER_API_KEY = generatedBuildCanary;
   try {
     const result = await runBuild(workspace, 30_000);
     assert.equal(result.ok, true, result.log);
@@ -136,55 +148,53 @@ async function generatedJavaScriptContains(expected) {
   return source.includes(expected);
 }
 
-async function* regularFiles(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  for (const entry of entries) {
-    const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) yield* regularFiles(entryPath);
-    else if (entry.isFile()) yield entryPath;
-  }
-}
-
 async function verifyClientSecretsAreAbsent() {
   const clientRoot = path.join(projectRoot, "dist", "client");
-  let fileCount = 0;
-  for await (const file of regularFiles(clientRoot)) {
-    fileCount += 1;
-    assert.doesNotMatch(
-      await readFile(file, "utf8"),
-      /OPENROUTER_API_KEY|must-not-reach-generated-builds/,
-      `Built client file ${path.relative(clientRoot, file)} contains a control-plane secret.`,
-    );
+  const clientBuildCanaryValue = `smoke-client-${randomUUID()}`;
+  const forbidden = [
+    { label: "control-plane secret name", value: "OPENROUTER_API_KEY" },
+    { label: "generated-build canary", value: generatedBuildCanary },
+    { label: "client-build canary name", value: clientBuildCanaryName },
+    { label: "client-build canary value", value: clientBuildCanaryValue },
+  ];
+  const configuredSecret = process.env.OPENROUTER_API_KEY?.trim();
+  if (configuredSecret) {
+    forbidden.push({ label: "configured control-plane secret value", value: configuredSecret });
   }
-  assert.ok(fileCount > 0, "The Vite client build should contain regular files.");
+
+  const previousCanary = process.env[clientBuildCanaryName];
+  process.env[clientBuildCanaryName] = clientBuildCanaryValue;
+  try {
+    await viteBuild({
+      configFile: path.join(projectRoot, "client", "vite.config.ts"),
+      logLevel: "warn",
+      plugins: [createClientCanaryPlugin(clientBuildCanaryName)],
+    });
+    await assert.rejects(
+      scanBuildDirectory(clientRoot, forbidden),
+      /client-build canary/,
+      "The client-build canary must prove that built artifact scanning is active.",
+    );
+  } finally {
+    if (previousCanary === undefined) delete process.env[clientBuildCanaryName];
+    else process.env[clientBuildCanaryName] = previousCanary;
+  }
+
+  await viteBuild({
+    configFile: path.join(projectRoot, "client", "vite.config.ts"),
+    logLevel: "warn",
+  });
+  await scanBuildDirectory(clientRoot, forbidden);
 }
 
 function hasExited(child) {
   return child.exitCode !== null || child.signalCode !== null;
 }
 
-function waitForExit(child) {
-  if (hasExited(child)) return Promise.resolve();
-  return new Promise((resolve) => child.once("exit", resolve));
-}
-
 async function stopServer() {
   const child = server;
-  if (!child || serverLaunchError || hasExited(child)) return;
-  const exit = waitForExit(child);
-  child.kill("SIGTERM");
-  let shutdownTimer;
-  const exitedGracefully = await Promise.race([
-    exit.then(() => true),
-    new Promise((resolve) => {
-      shutdownTimer = setTimeout(() => resolve(false), 5_000);
-    }),
-  ]);
-  clearTimeout(shutdownTimer);
-  if (!exitedGracefully) {
-    if (!hasExited(child)) child.kill("SIGKILL");
-    await exit;
-  }
+  if (!child) return;
+  await terminateProcessTree(child);
 }
 
 try {
@@ -197,7 +207,7 @@ try {
   const sitePort = await availablePort();
   controlUrl = `http://127.0.0.1:${controlPort}`;
   siteUrl = `http://127.0.0.1:${sitePort}`;
-  server = spawn(process.execPath, ["dist/server/index.js"], {
+  server = spawnManagedProcess(process.execPath, ["dist/server/index.js"], {
     cwd: projectRoot,
     env: {
       ...process.env,
@@ -259,6 +269,7 @@ try {
     assert.ok(asset.headers.get("etag"));
   }
   await verifyClientSecretsAreAbsent();
+  console.log("\u2713 fresh client builds are recursively scanned for secret material and symlinks");
 
   const first = await submit("make the page a quiet lunar archive");
   const second = await submit("replace it with a bright citrus weather station");
@@ -322,9 +333,17 @@ try {
     "Opening Generation Archive should move focus to Close history.",
   );
   await page.locator(".history-item:not(.is-current):not(.is-expired)").first().click();
-  await page.getByRole("button", { name: "Back to live" }).waitFor();
+  const backToLiveButton = page.getByRole("button", { name: "Back to live" });
+  await backToLiveButton.waitFor();
   assert.equal(await page.getByLabel("Describe the next change").isDisabled(), true);
-  await page.getByRole("button", { name: "Back to live" }).click();
+  await page.getByRole("button", { name: /History/ }).click();
+  await page.locator(".history-item:not(.is-current):not(.is-expired)").last().click();
+  assert.equal(
+    await backToLiveButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Every deliberate archive selection should move focus to Back to live.",
+  );
+  await backToLiveButton.click();
   assert.equal(await page.getByLabel("Describe the next change").isEnabled(), true);
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileSubmitButton = page.getByRole("button", { name: "Build it", exact: true });
