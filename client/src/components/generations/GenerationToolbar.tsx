@@ -21,7 +21,7 @@ export function GenerationToolbar({ filters, onChange }: Props) {
 
   return (
     <div className="generation-toolbar">
-      <label>
+      <label className="generation-search">
         Search generations
         <input
           type="search"
@@ -29,9 +29,9 @@ export function GenerationToolbar({ filters, onChange }: Props) {
           onChange={(event) => onChange({ ...filters, query: event.target.value })}
         />
       </label>
-      <fieldset>
+      <fieldset className="generation-filter-group">
         <legend>Generation status</legend>
-        <label>
+        <label className="generation-filter">
           <input
             type="radio"
             name="generation-status"
@@ -40,7 +40,7 @@ export function GenerationToolbar({ filters, onChange }: Props) {
           />
           Working
         </label>
-        <label>
+        <label className="generation-filter">
           <input
             type="radio"
             name="generation-status"
@@ -50,8 +50,9 @@ export function GenerationToolbar({ filters, onChange }: Props) {
           Failed
         </label>
       </fieldset>
-      <div aria-label="Generation category">
+      <div className="generation-filter-group" aria-label="Generation category">
         <button
+          className="generation-filter"
           type="button"
           aria-pressed={filters.category === "all"}
           onClick={() => setCategory("all")}
@@ -61,6 +62,7 @@ export function GenerationToolbar({ filters, onChange }: Props) {
         {GENERATION_CATEGORIES.map((category) => (
           <button
             key={category}
+            className="generation-filter"
             type="button"
             aria-pressed={filters.category === category}
             onClick={() => setCategory(category)}

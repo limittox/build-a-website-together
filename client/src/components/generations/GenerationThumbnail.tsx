@@ -19,7 +19,7 @@ export function GenerationThumbnail({ item, large = false }: Props) {
     setLoadFailed(false);
   }, [item.thumbnailUrl]);
 
-  const className = `generation-thumbnail${large ? " generation-thumbnail-large" : ""}`;
+  const className = `generation-thumbnail${large ? " is-large" : ""}`;
   if (item.thumbnailState === "ready" && item.thumbnailUrl && !loadFailed) {
     return (
       <div className={className}>

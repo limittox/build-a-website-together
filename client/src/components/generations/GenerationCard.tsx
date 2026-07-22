@@ -34,7 +34,7 @@ export function GenerationCard({ item, selected, onSelect, onFocus }: Props) {
       onFocus={onFocus}
     >
       <GenerationThumbnail item={item} />
-      <span className="generation-card-content">
+      <span className="generation-card-copy">
         <span className="generation-card-title">{item.title}</span>
         <span className="generation-card-meta">
           <span>{categoryLabel(item.category)}</span>
@@ -44,7 +44,16 @@ export function GenerationCard({ item, selected, onSelect, onFocus }: Props) {
             )}
           </time>
         </span>
-        {status ? <span className="generation-card-badge">{status}</span> : null}
+        {status ? (
+          <span className="generation-badges">
+            <span
+              className="generation-badge"
+              data-kind={status === "Current" ? "current" : status.toLocaleLowerCase()}
+            >
+              {status}
+            </span>
+          </span>
+        ) : null}
       </span>
     </button>
   );

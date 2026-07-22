@@ -5,7 +5,7 @@ import type {
 } from "../../src/shared/contracts";
 import { errorMessage, getConfig, getState } from "./api/control-api";
 import { AppHeader } from "./components/AppHeader";
-import { GenerationPanel } from "./components/GenerationPanel";
+import { GenerationWorkspace } from "./components/generations/GenerationWorkspace";
 import { GeneratedSiteFrame } from "./components/GeneratedSiteFrame";
 import { PreviewBanner } from "./components/PreviewBanner";
 import { PromptComposer } from "./components/PromptComposer";
@@ -32,7 +32,6 @@ export function App() {
   const stateDirty = useRef(false);
   const mounted = useRef(false);
   const historyToggle = useRef<HTMLButtonElement>(null);
-  const historyClose = useRef<HTMLButtonElement>(null);
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
 
   const refreshState = useCallback(function refreshState(): Promise<void> {
@@ -191,18 +190,17 @@ export function App() {
             />
           ) : null}
         </div>
-        <GenerationPanel
+        <GenerationWorkspace
           open={historyOpen}
           items={history.data?.items ?? []}
           loading={history.loading}
-          closeButtonRef={historyClose}
           onClose={closeHistory}
-          onSelect={(item) => {
+          onView={(item) => {
             setHistoryOpen(false);
             select(item);
             setPreviewFocusRequest((request) => request + 1);
           }}
-          {...(selected ? { selectedReleaseId: selected.releaseId } : {})}
+          {...(selected ? { previewReleaseId: selected.releaseId } : {})}
           {...(history.error !== undefined ? { error: history.error } : {})}
         />
       </main>
