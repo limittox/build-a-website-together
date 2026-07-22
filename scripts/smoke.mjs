@@ -1,16 +1,28 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { chromium } from "@playwright/test";
+import dotenv from "dotenv";
+import { build as viteBuild } from "vite";
+import {
+  createClientCanaryPlugin,
+  scanBuildDirectory,
+  spawnManagedProcess,
+  terminateProcessTree,
+  verifyContaminatedBuildRecovery,
+} from "./smoke-helpers.mjs";
+
+dotenv.config({ quiet: true });
 
 const projectRoot = process.cwd();
-const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-smoke-"));
-const { runBuild } = await import("../dist/build/run-build.js");
+const generatedBuildCanary = "must-not-reach-generated-builds";
+const clientBuildCanaryName = "VITE_SMOKE_CLIENT_BUILD_CANARY";
 
-async function verifyBuildSecretsAreScrubbed() {
+async function verifyBuildSecretsAreScrubbed(runtimeDirectory, runBuild) {
   const workspace = path.join(runtimeDirectory, "secret-probe");
   await mkdir(workspace, { recursive: true });
   await writeFile(
@@ -32,7 +44,7 @@ await writeFile("dist/index.html", process.env.OPENROUTER_API_KEY || "absent");
   );
 
   const previous = process.env.OPENROUTER_API_KEY;
-  process.env.OPENROUTER_API_KEY = "must-not-reach-generated-builds";
+  process.env.OPENROUTER_API_KEY = generatedBuildCanary;
   try {
     const result = await runBuild(workspace, 30_000);
     assert.equal(result.ok, true, result.log);
@@ -46,9 +58,6 @@ await writeFile("dist/index.html", process.env.OPENROUTER_API_KEY || "absent");
     else process.env.OPENROUTER_API_KEY = previous;
   }
 }
-
-await verifyBuildSecretsAreScrubbed();
-console.log("✓ generated build processes do not inherit control-plane secrets");
 
 async function availablePort() {
   return new Promise((resolve, reject) => {
@@ -66,34 +75,14 @@ async function availablePort() {
   });
 }
 
-const controlPort = await availablePort();
-const sitePort = await availablePort();
-const controlUrl = `http://127.0.0.1:${controlPort}`;
-const siteUrl = `http://127.0.0.1:${sitePort}`;
-
+let runtimeDirectory;
+let controlUrl;
+let siteUrl;
 let serverOutput = "";
-const server = spawn(process.execPath, ["dist/index.js"], {
-  cwd: projectRoot,
-  env: {
-    ...process.env,
-    MOCK_AGENT: "true",
-    CONTROL_PORT: String(controlPort),
-    SITE_PORT: String(sitePort),
-    PUBLIC_SITE_URL: siteUrl,
-    RUNTIME_DIR: runtimeDirectory,
-    RATE_LIMIT_MAX: "20",
-    RATE_LIMIT_WINDOW_MS: "60000",
-  },
-  windowsHide: true,
-  stdio: ["ignore", "pipe", "pipe"],
-});
-
-server.stdout.on("data", (chunk) => {
-  serverOutput = `${serverOutput}${chunk}`.slice(-20_000);
-});
-server.stderr.on("data", (chunk) => {
-  serverOutput = `${serverOutput}${chunk}`.slice(-20_000);
-});
+let browser;
+let server;
+let serverStarted = false;
+let serverLaunchError;
 
 function wait(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -103,7 +92,10 @@ async function waitFor(description, operation, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
   let lastError;
   while (Date.now() < deadline) {
-    if (server.exitCode !== null) {
+    if (serverLaunchError) {
+      throw new Error(`Server failed to start while waiting for ${description}.\n${serverOutput}`);
+    }
+    if (server && hasExited(server)) {
       throw new Error(`Server exited while waiting for ${description}.\n${serverOutput}`);
     }
     try {
@@ -157,20 +149,130 @@ async function generatedJavaScriptContains(expected) {
   return source.includes(expected);
 }
 
+async function verifyClientSecretsAreAbsent() {
+  const clientRoot = path.join(projectRoot, "dist", "client");
+  const clientBuildCanaryValue = `smoke-client-${randomUUID()}`;
+  const forbidden = [
+    { label: "control-plane secret name", value: "OPENROUTER_API_KEY" },
+    { label: "generated-build canary", value: generatedBuildCanary },
+    { label: "client-build canary name", value: clientBuildCanaryName },
+    { label: "client-build canary value", value: clientBuildCanaryValue },
+  ];
+  const configuredSecret = process.env.OPENROUTER_API_KEY?.trim();
+  if (configuredSecret) {
+    forbidden.push({ label: "configured control-plane secret value", value: configuredSecret });
+  }
+
+  const previousCanary = process.env[clientBuildCanaryName];
+  process.env[clientBuildCanaryName] = clientBuildCanaryValue;
+  try {
+    await verifyContaminatedBuildRecovery({
+      buildContaminated: () => viteBuild({
+        configFile: path.join(projectRoot, "client", "vite.config.ts"),
+        logLevel: "warn",
+        plugins: [createClientCanaryPlugin(clientBuildCanaryName)],
+      }),
+      assertContaminated: () => assert.rejects(
+        scanBuildDirectory(clientRoot, forbidden),
+        /client-build canary/,
+        "The client-build canary must prove that built artifact scanning is active.",
+      ),
+      buildClean: () => viteBuild({
+        configFile: path.join(projectRoot, "client", "vite.config.ts"),
+        logLevel: "warn",
+      }),
+      verifyClean: () => scanBuildDirectory(clientRoot, forbidden),
+      removeOutput: () => rm(clientRoot, { recursive: true, force: true }),
+    });
+  } finally {
+    if (previousCanary === undefined) delete process.env[clientBuildCanaryName];
+    else process.env[clientBuildCanaryName] = previousCanary;
+  }
+}
+
+function hasExited(child) {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
 async function stopServer() {
-  if (server.exitCode !== null) return;
-  server.kill("SIGTERM");
-  await Promise.race([
-    new Promise((resolve) => server.once("exit", resolve)),
-    wait(5_000).then(() => server.kill("SIGKILL")),
-  ]);
+  const child = server;
+  if (!child) return;
+  await terminateProcessTree(child);
 }
 
 try {
+  runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-smoke-"));
+  const { runBuild } = await import("../dist/server/build/run-build.js");
+  await verifyBuildSecretsAreScrubbed(runtimeDirectory, runBuild);
+  console.log("✓ generated build processes do not inherit control-plane secrets");
+
+  const controlPort = await availablePort();
+  const sitePort = await availablePort();
+  controlUrl = `http://127.0.0.1:${controlPort}`;
+  siteUrl = `http://127.0.0.1:${sitePort}`;
+  server = spawnManagedProcess(process.execPath, ["dist/server/index.js"], {
+    cwd: projectRoot,
+    env: {
+      ...process.env,
+      MOCK_AGENT: "true",
+      CONTROL_PORT: String(controlPort),
+      SITE_PORT: String(sitePort),
+      PUBLIC_SITE_URL: siteUrl,
+      RUNTIME_DIR: runtimeDirectory,
+      RATE_LIMIT_MAX: "20",
+      RATE_LIMIT_WINDOW_MS: "60000",
+    },
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  server.on("spawn", () => {
+    serverStarted = true;
+  });
+  server.on("error", (error) => {
+    if (!serverStarted) serverLaunchError = error;
+    serverOutput = `${serverOutput}${error.stack || error}\n`.slice(-20_000);
+  });
+  server.stdout.on("data", (chunk) => {
+    serverOutput = `${serverOutput}${chunk}`.slice(-20_000);
+  });
+  server.stderr.on("data", (chunk) => {
+    serverOutput = `${serverOutput}${chunk}`.slice(-20_000);
+  });
+
   await waitFor("the control-plane health endpoint", async () => {
     const response = await fetch(`${controlUrl}/health`);
     return response.ok;
   });
+
+  const controlHtmlResponse = await fetch(`${controlUrl}/`);
+  assert.equal(controlHtmlResponse.status, 200);
+  assert.match(
+    controlHtmlResponse.headers.get("cache-control") || "",
+    /(^|,\s*)max-age=0(?:,|$)/i,
+  );
+  assert.ok(controlHtmlResponse.headers.get("etag"));
+  const controlHtml = await controlHtmlResponse.text();
+  assert.match(controlHtml, /<div id="root"><\/div>/);
+  const assetPaths = [...controlHtml.matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+)"/g)]
+    .map((match) => match[1]);
+  assert.ok(assetPaths.length > 0, "The Vite shell should reference built assets.");
+  for (const assetPath of assetPaths) {
+    const assetUrl = new URL(assetPath, controlUrl);
+    assert.equal(
+      assetUrl.origin,
+      new URL(controlUrl).origin,
+      `The shell entry asset ${assetUrl.href} must share the control-server origin.`,
+    );
+    const asset = await fetch(assetUrl);
+    assert.equal(asset.status, 200);
+    assert.match(
+      asset.headers.get("cache-control") || "",
+      /(^|,\s*)max-age=0(?:,|$)/i,
+    );
+    assert.ok(asset.headers.get("etag"));
+  }
+  await verifyClientSecretsAreAbsent();
+  console.log("\u2713 fresh client builds are recursively scanned for secret material and symlinks");
 
   const first = await submit("make the page a quiet lunar archive");
   const second = await submit("replace it with a bright citrus weather station");
@@ -203,13 +305,6 @@ try {
   assert.match(brokenHtml, /build error|Unexpected|expected/i);
   console.log("✓ failed builds publish a readable error release");
 
-  const controlResponse = await fetch(`${controlUrl}/`);
-  assert.equal(controlResponse.status, 200);
-  const controlHtml = await controlResponse.text();
-  assert.match(controlHtml, /id="prompt-input"/);
-  assert.match(controlHtml, /id="preview-banner"/);
-  assert.match(controlHtml, /id="back-to-live"/);
-
   const repair = await submit("repair the broken site as a calm green reading room");
   const repairResult = await waitForJob(repair.job.id);
   assert.equal(repairResult.job.status, "published");
@@ -218,12 +313,83 @@ try {
     true,
   );
   console.log("✓ the permanent prompt plane survives and repairs a broken release");
+
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+  await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
+  await page.route("https://fonts.gstatic.com/**", (route) => route.abort());
+  await page.goto(controlUrl, { waitUntil: "domcontentloaded" });
+  await page.getByLabel("Describe the next change").fill("paint a browser smoke garden");
+  await page.getByRole("button", { name: "Build it" }).click();
+  const uiJob = await waitFor("the browser-submitted job", async () => {
+    const nextState = await json(`${controlUrl}/api/state`);
+    return nextState.jobs.find((job) => job.prompt === "paint a browser smoke garden");
+  });
+  const uiResult = await waitForJob(uiJob.id);
+  assert.equal(uiResult.job.status, "published");
+  await page.getByRole("button", { name: /History/ }).click();
+  const historyToggleButton = page.getByRole("button", { name: /History/ });
+  const closeHistoryButton = page.getByRole("button", { name: "Close history" });
+  await closeHistoryButton.waitFor();
+  assert.equal(
+    await closeHistoryButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Opening Generation Archive should move focus to Close history.",
+  );
+  await closeHistoryButton.click();
+  assert.equal(
+    await historyToggleButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Close history should restore focus before the panel becomes hidden.",
+  );
+  assert.equal(await page.locator(".history-panel").getAttribute("aria-hidden"), "true");
+  await historyToggleButton.click();
+  await page.keyboard.press("Escape");
+  assert.equal(
+    await historyToggleButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Escape should restore focus before the panel becomes hidden.",
+  );
+  assert.equal(await page.locator(".history-panel").getAttribute("aria-hidden"), "true");
+  await historyToggleButton.click();
+  await page.locator(".history-item:not(.is-current):not(.is-expired)").first().click();
+  const backToLiveButton = page.getByRole("button", { name: "Back to live" });
+  await backToLiveButton.waitFor();
+  assert.equal(await page.getByLabel("Describe the next change").isDisabled(), true);
+  await page.getByRole("button", { name: /History/ }).click();
+  await page.locator(".history-item:not(.is-current):not(.is-expired)").last().click();
+  assert.equal(
+    await backToLiveButton.evaluate((button) => button === document.activeElement),
+    true,
+    "Every deliberate archive selection should move focus to Back to live.",
+  );
+  await backToLiveButton.click();
+  assert.equal(await page.getByLabel("Describe the next change").isEnabled(), true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileSubmitButton = page.getByRole("button", { name: "Build it", exact: true });
+  assert.equal(
+    await mobileSubmitButton.count(),
+    1,
+    "The compact submit button should keep its accessible name at 390px.",
+  );
+  assert.equal(await mobileSubmitButton.isVisible(), true);
+  await page.close();
+  console.log("✓ the production React UI submits, previews history, and returns live");
   console.log("\nMVP smoke verification passed.");
 } catch (error) {
   console.error(error);
   if (serverOutput) console.error(`\nServer output:\n${serverOutput}`);
   process.exitCode = 1;
 } finally {
-  await stopServer();
-  await rm(runtimeDirectory, { recursive: true, force: true });
+  try {
+    if (browser) await browser.close();
+  } finally {
+    try {
+      await stopServer();
+    } finally {
+      if (runtimeDirectory) {
+        await rm(runtimeDirectory, { recursive: true, force: true });
+      }
+    }
+  }
 }

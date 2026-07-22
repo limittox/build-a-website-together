@@ -1,0 +1,58 @@
+export type JobStatus = "queued" | "running" | "published" | "published_error";
+
+export interface PublicJob {
+  id: string;
+  prompt: string;
+  status: JobStatus;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  model?: string;
+  releaseId?: string;
+  summary?: string;
+}
+
+export interface ControlConfigResponse {
+  publicSiteUrl: string;
+  maxPromptLength: number;
+  rateLimitMax: number;
+  rateLimitWindowMs: number;
+}
+
+export interface ControlStateResponse {
+  version: 1;
+  currentReleaseId: string;
+  currentReleaseRevision: number;
+  lastBuildError?: string;
+  jobs: PublicJob[];
+}
+
+export interface ReleaseHistoryItem {
+  jobId: string;
+  releaseId: string;
+  prompt: string;
+  status: "published" | "published_error";
+  publishedAt: string;
+  available: boolean;
+  current: boolean;
+}
+
+export interface ReleaseHistoryResponse {
+  currentReleaseId: string;
+  currentReleaseRevision: number;
+  historySiteUrl: string;
+  items: ReleaseHistoryItem[];
+}
+
+export interface PromptRequest {
+  prompt: string;
+}
+
+export interface PromptAcceptedResponse {
+  job: PublicJob;
+  queuePosition: number;
+}
+
+export interface StateChangedEvent {
+  type: "state_changed";
+}

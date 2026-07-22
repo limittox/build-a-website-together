@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-history-smoke-"));
-const { createControlServer } = await import("../dist/http/control-server.js");
-const { createSiteServer } = await import("../dist/http/site-server.js");
-const { ReleaseCatalog } = await import("../dist/releases/release-catalog.js");
-const { JobStore } = await import("../dist/store/job-store.js");
+const { createControlServer } = await import("../dist/server/http/control-server.js");
+const { createSiteServer } = await import("../dist/server/http/site-server.js");
+const { ReleaseCatalog } = await import("../dist/server/releases/release-catalog.js");
+const { JobStore } = await import("../dist/server/store/job-store.js");
 
 async function writeRelease(releaseId, marker) {
   const releaseDirectory = path.join(runtimeDirectory, "releases", releaseId);
@@ -146,6 +146,12 @@ try {
   }), "utf8");
   const store = new JobStore(paths.stateFile);
   await store.load();
+  const migratedState = JSON.parse(await readFile(paths.stateFile, "utf8"));
+  assert.equal(migratedState.version, 2);
+  assert.equal(migratedState.currentReleaseRevision, 2);
+  const reloadedStore = new JobStore(paths.stateFile);
+  await reloadedStore.load();
+  assert.equal((await reloadedStore.snapshot()).currentReleaseRevision, 2);
   const config = {
     projectRoot: runtimeDirectory,
     publicSiteUrl: "http://live.localhost",
@@ -171,7 +177,28 @@ try {
   assert.equal(payload.items[1].available, false);
   assert.equal(payload.items.some((item) => item.status === "queued"), false);
   assert.equal(payload.historySiteUrl, "http://history.localhost");
+  assert.equal(payload.currentReleaseRevision, 2);
   assert.equal(JSON.stringify(payload).includes("buildLog"), false);
+  const stateResponse = await fetch(`http://127.0.0.1:${controlPort}/api/state`);
+  assert.equal(stateResponse.status, 200);
+  const statePayload = await stateResponse.json();
+  assert.equal(statePayload.currentReleaseRevision, payload.currentReleaseRevision);
+  assert.equal(statePayload.version, 1);
+
+  const originalQueuePosition = store.queuePosition;
+  store.queuePosition = async () => undefined;
+  try {
+    const acceptedResponse = await fetch(`http://127.0.0.1:${controlPort}/api/prompts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "A prompt that leaves the queued set immediately" }),
+    });
+    assert.equal(acceptedResponse.status, 202);
+    const acceptedPayload = await acceptedResponse.json();
+    assert.equal(acceptedPayload.queuePosition, 1);
+  } finally {
+    store.queuePosition = originalQueuePosition;
+  }
 
   const countCatalog = await pruningFixture("prune-count", [
     ["initial", 2],

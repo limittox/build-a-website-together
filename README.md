@@ -2,7 +2,7 @@
 
 A single public frontend that anyone can rewrite with a prompt. Prompts enter a shared FIFO queue, an OpenRouter-powered coding agent edits the current frontend source, and every result publishes automatically. Successful builds replace the site; failed builds publish their error output so the next visitor can repair them.
 
-The generated page can break itself. The prompt composer cannot: it lives in a separate control plane and loads the mutable site from another origin.
+The generated page can break itself. The prompt composer cannot: the immutable React control interface is built with the server and loads each arbitrary generated site in an isolated, cross-origin iframe.
 
 ## What the MVP includes
 
@@ -20,7 +20,7 @@ The MVP deliberately does not generate backend routes, synchronize arbitrary in-
 
 ## Requirements
 
-- Node.js 22 or newer
+- Node.js 22.12.0 or newer
 - An OpenRouter API key for live model edits
 
 ## Start locally
@@ -31,7 +31,9 @@ npm install
 npm run dev
 ```
 
-Open the control plane at [http://localhost:3000](http://localhost:3000). The generated site is served separately at [http://localhost:4173](http://localhost:4173) and is normally viewed through the control plane.
+`npm run dev` starts Express on `CONTROL_PORT` (3000 by default) and Vite on port 5173. Open the control interface at [http://localhost:5173](http://localhost:5173); Vite loads the root `.env` file and proxies `/api` requests to the same `CONTROL_PORT`. A `CONTROL_PORT` already set in the process environment takes precedence over the root `.env` value. The generated site is served separately at [http://localhost:4173](http://localhost:4173) and is normally viewed through the control interface.
+
+For a production build, `npm run build` emits the compiled server in `dist/server` and the Vite client in `dist/client`. Express serves that immutable client in production while generated sites remain arbitrary, isolated iframe content.
 
 Put your OpenRouter key in `.env`:
 
@@ -114,14 +116,27 @@ The generated-site origin exposes only files from the current immutable release.
 
 ## Verify the MVP
 
+Install Chromium once for the production UI smoke test:
+
+```powershell
+npm run browser:install
+```
+
+Then run the verification gates in order:
+
 ```powershell
 npm run typecheck
+npm test
 npm run build
 npm run smoke:history
 npm run smoke
 ```
 
-The history smoke run checks archive selection, cookie isolation, expiry, pruning, and preview UI state. The main smoke run starts isolated local servers, queues two simultaneous prompts, verifies non-overlapping FIFO execution, checks a successful release, publishes a deliberate failure, and then repairs it through another prompt.
+The component tests cover the React control interface, hooks, focus behavior, archive preview, and failure recovery. The history smoke run checks archive selection, cookie isolation, expiry, pruning, and file serving. The main smoke run starts isolated production servers, verifies non-overlapping FIFO execution and automatic publication, checks generated-build isolation and built-client delivery, and exercises prompting and archive preview in Chromium.
+
+## Refactor rollback
+
+The rollback target for the React control-interface refactor is the pre-refactor base commit `582b8f3`, not the parent of the Task 7 cutover commit. Keep the refactor history intact and deploy a checkout of `582b8f3` if a full rollback is required. On 2026-07-22, an isolated detached checkout of that commit passed a clean Docker image build, container start, control health check, and generated-site health check.
 
 ## Production boundary
 

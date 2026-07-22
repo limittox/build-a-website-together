@@ -13,8 +13,14 @@ import type { JobStore } from "../store/job-store.js";
 import type {
   Job,
   ReleaseHistoryItem,
-  ReleaseHistoryResponse,
 } from "../types.js";
+import type {
+  ControlConfigResponse,
+  ControlStateResponse,
+  PromptAcceptedResponse,
+  PromptRequest,
+  ReleaseHistoryResponse,
+} from "../shared/contracts.js";
 import { RateLimiter } from "./rate-limiter.js";
 
 function requestIp(request: Request): string {
@@ -46,12 +52,13 @@ export function createControlServer(options: {
   });
 
   app.get("/api/config", (_request, response) => {
-    response.json({
+    const configResponse = {
       publicSiteUrl: config.publicSiteUrl,
       maxPromptLength: config.maxPromptLength,
       rateLimitMax: config.rateLimitMax,
       rateLimitWindowMs: config.rateLimitWindowMs,
-    });
+    } satisfies ControlConfigResponse;
+    response.json(configResponse);
   });
 
   app.get("/api/state", async (_request, response, next) => {
@@ -61,7 +68,16 @@ export function createControlServer(options: {
         const { buildLog: _buildLog, ...publicJob } = job;
         return publicJob;
       });
-      response.json({ ...state, jobs });
+      const stateResponse = {
+        version: 1,
+        currentReleaseId: state.currentReleaseId,
+        currentReleaseRevision: state.currentReleaseRevision,
+        ...(state.lastBuildError !== undefined
+          ? { lastBuildError: state.lastBuildError }
+          : {}),
+        jobs,
+      } satisfies ControlStateResponse;
+      response.json(stateResponse);
     } catch (error) {
       next(error);
     }
@@ -89,17 +105,23 @@ export function createControlServer(options: {
           available: available.has(job.releaseId),
           current: state.currentReleaseId === job.releaseId,
         }));
-      response.json({
+      const historyResponse = {
         currentReleaseId: state.currentReleaseId,
+        currentReleaseRevision: state.currentReleaseRevision,
         historySiteUrl: config.historySiteUrl,
         items,
-      } satisfies ReleaseHistoryResponse);
+      } satisfies ReleaseHistoryResponse;
+      response.json(historyResponse);
     } catch (error) {
       next(error);
     }
   });
 
-  app.post("/api/prompts", async (request, response, next) => {
+  app.post("/api/prompts", async (
+    request: Request<Record<string, never>, unknown, PromptRequest>,
+    response,
+    next,
+  ) => {
     try {
       const prompt = typeof request.body?.prompt === "string"
         ? request.body.prompt.trim()
@@ -126,10 +148,11 @@ export function createControlServer(options: {
       }
 
       const job = await store.enqueue(prompt);
-      const queuePosition = await store.queuePosition(job.id);
+      const queuePosition = await store.queuePosition(job.id) ?? 1;
       events.emit("state_changed");
       runner.kick();
-      response.status(202).json({ job, queuePosition });
+      const promptResponse = { job, queuePosition } satisfies PromptAcceptedResponse;
+      response.status(202).json(promptResponse);
     } catch (error) {
       next(error);
     }
@@ -155,7 +178,7 @@ export function createControlServer(options: {
     });
   });
 
-  app.use(express.static(path.join(config.projectRoot, "public"), {
+  app.use(express.static(path.join(config.projectRoot, "dist", "client"), {
     etag: true,
     maxAge: 0,
   }));

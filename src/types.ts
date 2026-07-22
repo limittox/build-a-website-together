@@ -1,27 +1,31 @@
-export type JobStatus =
-  | "queued"
-  | "running"
-  | "published"
-  | "published_error";
+import type { PublicJob } from "./shared/contracts.js";
 
-export interface Job {
-  id: string;
-  prompt: string;
-  status: JobStatus;
-  createdAt: string;
-  startedAt?: string;
-  finishedAt?: string;
-  model?: string;
-  releaseId?: string;
-  summary?: string;
+export type {
+  JobStatus,
+  ReleaseHistoryItem,
+  ReleaseHistoryResponse,
+  StateChangedEvent,
+} from "./shared/contracts.js";
+
+export interface Job extends PublicJob {
   buildLog?: string;
 }
 
 export interface PersistedState {
-  version: 1;
+  version: 2;
   currentReleaseId: string;
+  currentReleaseRevision: number;
   lastBuildError?: string;
   jobs: Job[];
+}
+
+export interface JobPublication {
+  releaseId: string;
+  publishedError: boolean;
+  finishedAt: string;
+  summary: string;
+  buildLog: string;
+  model?: string;
 }
 
 export interface AgentContext {
@@ -50,24 +54,4 @@ export interface BuildResult {
 export interface PublishResult {
   releaseId: string;
   publishedError: boolean;
-}
-
-export interface StateChangedEvent {
-  type: "state_changed";
-}
-
-export interface ReleaseHistoryItem {
-  jobId: string;
-  releaseId: string;
-  prompt: string;
-  status: "published" | "published_error";
-  publishedAt: string;
-  available: boolean;
-  current: boolean;
-}
-
-export interface ReleaseHistoryResponse {
-  currentReleaseId: string;
-  historySiteUrl: string;
-  items: ReleaseHistoryItem[];
 }
