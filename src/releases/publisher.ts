@@ -85,7 +85,7 @@ export class Publisher {
   ): Promise<PublishResult> {
     await this.#promoteSource(workspace);
 
-    const releaseId = `${jobId}-${Date.now()}`;
+    const releaseId = `${jobId}-${randomUUID()}`;
     const releaseDirectory = path.join(this.#paths.releases, releaseId);
     await mkdir(releaseDirectory, { recursive: true });
 
@@ -107,11 +107,13 @@ export class Publisher {
     );
     await rename(temporaryPointer, this.#paths.currentReleaseFile);
 
+    return { releaseId, publishedError: !buildResult.ok };
+  }
+
+  async prune(releaseId: string): Promise<void> {
     await this.#catalog.prune(releaseId, this.#retention).catch((error: unknown) => {
       console.warn("Could not prune old releases:", error);
     });
-
-    return { releaseId, publishedError: !buildResult.ok };
   }
 
   async #promoteSource(workspace: string): Promise<void> {

@@ -23,14 +23,6 @@ import type {
 } from "../shared/contracts.js";
 import { RateLimiter } from "./rate-limiter.js";
 
-function currentReleaseRevision(
-  state: Awaited<ReturnType<JobStore["snapshot"]>>,
-): number {
-  return state.jobs.findLastIndex(
-    (job) => job.releaseId === state.currentReleaseId,
-  ) + 1;
-}
-
 function requestIp(request: Request): string {
   return request.ip || request.socket.remoteAddress || "unknown";
 }
@@ -77,8 +69,12 @@ export function createControlServer(options: {
         return publicJob;
       });
       const stateResponse = {
-        ...state,
-        currentReleaseRevision: currentReleaseRevision(state),
+        version: 1,
+        currentReleaseId: state.currentReleaseId,
+        currentReleaseRevision: state.currentReleaseRevision,
+        ...(state.lastBuildError !== undefined
+          ? { lastBuildError: state.lastBuildError }
+          : {}),
         jobs,
       } satisfies ControlStateResponse;
       response.json(stateResponse);
@@ -111,7 +107,7 @@ export function createControlServer(options: {
         }));
       const historyResponse = {
         currentReleaseId: state.currentReleaseId,
-        currentReleaseRevision: currentReleaseRevision(state),
+        currentReleaseRevision: state.currentReleaseRevision,
         historySiteUrl: config.historySiteUrl,
         items,
       } satisfies ReleaseHistoryResponse;

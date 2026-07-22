@@ -12,6 +12,15 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.stack || error.message : String(error);
 }
 
+class PublicationRecordError extends Error {
+  constructor(cause: unknown) {
+    super("The release was selected but its durable publication record failed.", {
+      cause,
+    });
+    this.name = "PublicationRecordError";
+  }
+}
+
 function dockerBuildOptions(
   config: AppConfig,
   paths: RuntimePaths,
@@ -128,30 +137,35 @@ export class JobRunner {
           workspace,
           buildResult,
         );
-        await this.#store.setRelease(
-          publication.releaseId,
-          publication.publishedError ? buildResult.log : null,
-        );
-
-        await this.#store.updateJob(job.id, {
-          status: publication.publishedError ? "published_error" : "published",
-          finishedAt: new Date().toISOString(),
-          releaseId: publication.releaseId,
-          summary:
-            agentResult?.summary ||
-            (publication.publishedError
-              ? "The agent or build failed; an error release was published."
-              : "Frontend published."),
-          buildLog: buildResult.log,
-          ...(agentResult ? { model: agentResult.model } : {}),
-        });
+        try {
+          await this.#store.recordPublication(job.id, {
+            releaseId: publication.releaseId,
+            publishedError: publication.publishedError,
+            finishedAt: new Date().toISOString(),
+            summary:
+              agentResult?.summary ||
+              (publication.publishedError
+                ? "The agent or build failed; an error release was published."
+                : "Frontend published."),
+            buildLog: buildResult.log,
+            ...(agentResult ? { model: agentResult.model } : {}),
+          });
+        } catch (error) {
+          throw new PublicationRecordError(error);
+        }
+        await this.#publisher.prune(publication.releaseId);
       } catch (error) {
-        await this.#store.updateJob(job.id, {
-          status: "published_error",
-          finishedAt: new Date().toISOString(),
-          summary: "The publication pipeline failed before selecting a new release.",
-          buildLog: errorMessage(error),
-        });
+        if (error instanceof PublicationRecordError) {
+          console.error(error.message, error.cause);
+          await this.#store.recoverInterrupted();
+        } else {
+          await this.#store.updateJob(job.id, {
+            status: "published_error",
+            finishedAt: new Date().toISOString(),
+            summary: "The publication pipeline failed before selecting a new release.",
+            buildLog: errorMessage(error),
+          });
+        }
       } finally {
         await rm(workspace, { recursive: true, force: true }).catch((error: unknown) => {
           console.warn(`Could not clean job workspace ${jobId}:`, error);

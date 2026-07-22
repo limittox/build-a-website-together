@@ -38,8 +38,9 @@ export async function bootstrapRuntime(paths: RuntimePaths): Promise<void> {
 
   if (!(await exists(paths.stateFile))) {
     const state: PersistedState = {
-      version: 1,
+      version: 2,
       currentReleaseId: "initial",
+      currentReleaseRevision: 0,
       jobs: [],
     };
     await writeJsonAtomically(paths.stateFile, state);

@@ -1,15 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
-import type { Job, PersistedState } from "../types.js";
+import type { Job, JobPublication, PersistedState } from "../types.js";
 
 const MAX_BUILD_LOG_CHARACTERS = 20_000;
 
-function assertState(value: unknown): asserts value is PersistedState {
+interface LegacyPersistedState {
+  version: 1;
+  currentReleaseId: string;
+  lastBuildError?: string;
+  jobs: Job[];
+}
+
+function assertState(
+  value: unknown,
+): asserts value is PersistedState | LegacyPersistedState {
   if (
     typeof value !== "object" ||
     value === null ||
     !("version" in value) ||
-    value.version !== 1 ||
+    (value.version !== 1 && value.version !== 2) ||
     !("currentReleaseId" in value) ||
     typeof value.currentReleaseId !== "string" ||
     !("jobs" in value) ||
@@ -17,6 +26,48 @@ function assertState(value: unknown): asserts value is PersistedState {
   ) {
     throw new Error("The durable job store is not a supported state file.");
   }
+
+  if (
+    value.version === 2 &&
+    (!("currentReleaseRevision" in value) ||
+      !Number.isSafeInteger(value.currentReleaseRevision) ||
+      (value.currentReleaseRevision as number) < 0)
+  ) {
+    throw new Error("The durable job store has an invalid release revision.");
+  }
+}
+
+function legacyReleaseRevision(state: LegacyPersistedState): number {
+  if (state.currentReleaseId === "initial") return 0;
+
+  const currentIndex = state.jobs.findLastIndex(
+    (job) => job.releaseId === state.currentReleaseId,
+  );
+  if (currentIndex >= 0) return currentIndex + 1;
+
+  const interruptedIndex = state.jobs.findLastIndex(
+    (job) => state.currentReleaseId.startsWith(`${job.id}-`),
+  );
+  if (interruptedIndex >= 0) return interruptedIndex + 1;
+
+  const lastPublishedIndex = state.jobs.findLastIndex(
+    (job) => typeof job.releaseId === "string",
+  );
+  return Math.max(1, lastPublishedIndex + 2);
+}
+
+function migrateState(
+  state: PersistedState | LegacyPersistedState,
+): { state: PersistedState; migrated: boolean } {
+  if (state.version === 2) return { state, migrated: false };
+  return {
+    state: {
+      ...state,
+      version: 2,
+      currentReleaseRevision: legacyReleaseRevision(state),
+    },
+    migrated: true,
+  };
 }
 
 function boundedPatch(patch: Partial<Omit<Job, "id">>): Partial<Omit<Job, "id">> {
@@ -39,7 +90,9 @@ export class JobStore {
   async load(): Promise<void> {
     const parsed: unknown = JSON.parse(await readFile(this.#stateFile, "utf8"));
     assertState(parsed);
-    this.#state = parsed;
+    const migrated = migrateState(parsed);
+    this.#state = migrated.state;
+    if (migrated.migrated) await this.#persist(migrated.state);
   }
 
   async snapshot(): Promise<PersistedState> {
@@ -97,17 +150,43 @@ export class JobStore {
     });
   }
 
-  async setRelease(
-    releaseId: string,
-    lastBuildError: string | null,
-  ): Promise<void> {
-    await this.#mutate((state) => {
-      state.currentReleaseId = releaseId;
-      if (lastBuildError === null) {
+  async recordPublication(id: string, publication: JobPublication): Promise<Job> {
+    return this.#mutate((state) => {
+      const index = state.jobs.findIndex((job) => job.id === id);
+      if (index < 0) throw new Error(`Unknown job: ${id}`);
+      const existing = state.jobs[index];
+      if (!existing) throw new Error(`Unknown job: ${id}`);
+      if (existing.status !== "running") {
+        throw new Error(`Job ${id} is not running and cannot be published.`);
+      }
+      if (state.jobs.some(
+        (job) => job.id !== id && job.releaseId === publication.releaseId,
+      )) {
+        throw new Error(`Release already belongs to another job: ${publication.releaseId}`);
+      }
+      if (state.currentReleaseRevision >= Number.MAX_SAFE_INTEGER) {
+        throw new Error("The durable release revision cannot be incremented safely.");
+      }
+
+      const updated: Job = {
+        ...existing,
+        status: publication.publishedError ? "published_error" : "published",
+        finishedAt: publication.finishedAt,
+        releaseId: publication.releaseId,
+        summary: publication.summary,
+        buildLog: publication.buildLog.slice(-MAX_BUILD_LOG_CHARACTERS),
+        ...(publication.model ? { model: publication.model } : {}),
+      };
+      if (!publication.model) delete updated.model;
+      state.jobs[index] = updated;
+      state.currentReleaseId = publication.releaseId;
+      state.currentReleaseRevision += 1;
+      if (!publication.publishedError) {
         delete state.lastBuildError;
       } else {
-        state.lastBuildError = lastBuildError.slice(-MAX_BUILD_LOG_CHARACTERS);
+        state.lastBuildError = publication.buildLog.slice(-MAX_BUILD_LOG_CHARACTERS);
       }
+      return structuredClone(updated);
     });
   }
 
@@ -132,8 +211,10 @@ export class JobStore {
   async #mutate<T>(operation: (state: PersistedState) => T): Promise<T> {
     let result: T | undefined;
     const pending = this.#writeChain.then(async () => {
-      result = operation(this.#getState());
-      await this.#persist();
+      const nextState = structuredClone(this.#getState());
+      result = operation(nextState);
+      await this.#persist(nextState);
+      this.#state = nextState;
     });
 
     this.#writeChain = pending.catch(() => undefined);
@@ -141,11 +222,11 @@ export class JobStore {
     return result as T;
   }
 
-  async #persist(): Promise<void> {
+  async #persist(state: PersistedState): Promise<void> {
     const temporary = `${this.#stateFile}.tmp`;
     await writeFile(
       temporary,
-      `${JSON.stringify(this.#getState(), null, 2)}\n`,
+      `${JSON.stringify(state, null, 2)}\n`,
       "utf8",
     );
     await rename(temporary, this.#stateFile);

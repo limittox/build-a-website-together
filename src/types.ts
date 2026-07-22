@@ -12,10 +12,20 @@ export interface Job extends PublicJob {
 }
 
 export interface PersistedState {
-  version: 1;
+  version: 2;
   currentReleaseId: string;
+  currentReleaseRevision: number;
   lastBuildError?: string;
   jobs: Job[];
+}
+
+export interface JobPublication {
+  releaseId: string;
+  publishedError: boolean;
+  finishedAt: string;
+  summary: string;
+  buildLog: string;
+  model?: string;
 }
 
 export interface AgentContext {

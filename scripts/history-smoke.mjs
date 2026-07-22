@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -146,6 +146,12 @@ try {
   }), "utf8");
   const store = new JobStore(paths.stateFile);
   await store.load();
+  const migratedState = JSON.parse(await readFile(paths.stateFile, "utf8"));
+  assert.equal(migratedState.version, 2);
+  assert.equal(migratedState.currentReleaseRevision, 2);
+  const reloadedStore = new JobStore(paths.stateFile);
+  await reloadedStore.load();
+  assert.equal((await reloadedStore.snapshot()).currentReleaseRevision, 2);
   const config = {
     projectRoot: runtimeDirectory,
     publicSiteUrl: "http://live.localhost",
@@ -177,6 +183,7 @@ try {
   assert.equal(stateResponse.status, 200);
   const statePayload = await stateResponse.json();
   assert.equal(statePayload.currentReleaseRevision, payload.currentReleaseRevision);
+  assert.equal(statePayload.version, 1);
 
   const originalQueuePosition = store.queuePosition;
   store.queuePosition = async () => undefined;
