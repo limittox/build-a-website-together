@@ -13,8 +13,13 @@ import type { JobStore } from "../store/job-store.js";
 import type {
   Job,
   ReleaseHistoryItem,
-  ReleaseHistoryResponse,
 } from "../types.js";
+import type {
+  ControlConfigResponse,
+  ControlStateResponse,
+  PromptAcceptedResponse,
+  ReleaseHistoryResponse,
+} from "../shared/contracts.js";
 import { RateLimiter } from "./rate-limiter.js";
 
 function requestIp(request: Request): string {
@@ -46,12 +51,13 @@ export function createControlServer(options: {
   });
 
   app.get("/api/config", (_request, response) => {
-    response.json({
+    const configResponse = {
       publicSiteUrl: config.publicSiteUrl,
       maxPromptLength: config.maxPromptLength,
       rateLimitMax: config.rateLimitMax,
       rateLimitWindowMs: config.rateLimitWindowMs,
-    });
+    } satisfies ControlConfigResponse;
+    response.json(configResponse);
   });
 
   app.get("/api/state", async (_request, response, next) => {
@@ -61,7 +67,8 @@ export function createControlServer(options: {
         const { buildLog: _buildLog, ...publicJob } = job;
         return publicJob;
       });
-      response.json({ ...state, jobs });
+      const stateResponse = { ...state, jobs } satisfies ControlStateResponse;
+      response.json(stateResponse);
     } catch (error) {
       next(error);
     }
@@ -89,11 +96,12 @@ export function createControlServer(options: {
           available: available.has(job.releaseId),
           current: state.currentReleaseId === job.releaseId,
         }));
-      response.json({
+      const historyResponse = {
         currentReleaseId: state.currentReleaseId,
         historySiteUrl: config.historySiteUrl,
         items,
-      } satisfies ReleaseHistoryResponse);
+      } satisfies ReleaseHistoryResponse;
+      response.json(historyResponse);
     } catch (error) {
       next(error);
     }
@@ -127,9 +135,13 @@ export function createControlServer(options: {
 
       const job = await store.enqueue(prompt);
       const queuePosition = await store.queuePosition(job.id);
+      if (queuePosition === undefined) {
+        throw new Error("The newly enqueued job is missing from the queue.");
+      }
       events.emit("state_changed");
       runner.kick();
-      response.status(202).json({ job, queuePosition });
+      const promptResponse = { job, queuePosition } satisfies PromptAcceptedResponse;
+      response.status(202).json(promptResponse);
     } catch (error) {
       next(error);
     }
