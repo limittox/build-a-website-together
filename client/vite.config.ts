@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { loadEnv, type UserConfig } from "vite";
 import { defineConfig } from "vitest/config";
+import { parsePort } from "../src/shared/port";
 
 type LoadEnvironment = (
   mode: string,
@@ -22,7 +23,7 @@ export function createViteConfig(
   const configuredControlPort = processEnvironment.CONTROL_PORT !== undefined
     ? processEnvironment.CONTROL_PORT
     : fileEnvironment.CONTROL_PORT;
-  const controlPort = configuredControlPort?.trim() || "3000";
+  const controlPort = parsePort("CONTROL_PORT", configuredControlPort, 3_000);
 
   return {
     root: clientRoot,

@@ -53,4 +53,27 @@ describe("Vite development proxy configuration", () => {
       target: "http://127.0.0.1:3000",
     });
   });
+
+  it.each(["3000@evil.example", "0", "65536"])(
+    "rejects invalid CONTROL_PORT %s before constructing a proxy URL",
+    (controlPort) => {
+      expect(() => createViteConfig(
+        "development",
+        { CONTROL_PORT: controlPort },
+        () => ({}),
+      )).toThrow("CONTROL_PORT must be an integer between 1 and 65535.");
+    },
+  );
+
+  it("accepts the upper valid CONTROL_PORT boundary", () => {
+    const config = createViteConfig(
+      "development",
+      { CONTROL_PORT: "65535" },
+      () => ({}),
+    );
+
+    expect(config.server?.proxy?.["/api"]).toMatchObject({
+      target: "http://127.0.0.1:65535",
+    });
+  });
 });

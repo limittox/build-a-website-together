@@ -1,6 +1,7 @@
 import path from "node:path";
 import process from "node:process";
 import dotenv from "dotenv";
+import { parsePort } from "./shared/port.js";
 
 dotenv.config({ quiet: true });
 
@@ -90,8 +91,8 @@ function booleanValue(name: string, fallback: boolean): boolean {
 
 export function loadConfig(): AppConfig {
   const projectRoot = process.cwd();
-  const controlPort = positiveInteger("CONTROL_PORT", 3000);
-  const sitePort = positiveInteger("SITE_PORT", 4173);
+  const controlPort = parsePort("CONTROL_PORT", process.env.CONTROL_PORT, 3000);
+  const sitePort = parsePort("SITE_PORT", process.env.SITE_PORT, 4173);
   const runtimeSetting = process.env.RUNTIME_DIR?.trim() || "runtime";
   const key = process.env.OPENROUTER_API_KEY?.trim();
   const selectedBuildRunner = buildRunner();

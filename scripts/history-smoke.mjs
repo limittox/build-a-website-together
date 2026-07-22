@@ -171,7 +171,12 @@ try {
   assert.equal(payload.items[1].available, false);
   assert.equal(payload.items.some((item) => item.status === "queued"), false);
   assert.equal(payload.historySiteUrl, "http://history.localhost");
+  assert.equal(payload.currentReleaseRevision, 2);
   assert.equal(JSON.stringify(payload).includes("buildLog"), false);
+  const stateResponse = await fetch(`http://127.0.0.1:${controlPort}/api/state`);
+  assert.equal(stateResponse.status, 200);
+  const statePayload = await stateResponse.json();
+  assert.equal(statePayload.currentReleaseRevision, payload.currentReleaseRevision);
 
   const originalQueuePosition = store.queuePosition;
   store.queuePosition = async () => undefined;

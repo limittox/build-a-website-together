@@ -106,10 +106,19 @@ function config(publicSiteUrl = "https://site.example/live?theme=dark"): Control
   };
 }
 
-function state(currentReleaseId = "release-live"): ControlStateResponse {
+function releaseRevision(releaseId: string): number {
+  const suffix = /-(\d+)$/.exec(releaseId)?.[1];
+  return suffix ? Number(suffix) : 1;
+}
+
+function state(
+  currentReleaseId = "release-live",
+  currentReleaseRevision = releaseRevision(currentReleaseId),
+): ControlStateResponse {
   return {
     version: 1,
     currentReleaseId,
+    currentReleaseRevision,
     jobs: [],
   };
 }
@@ -131,9 +140,13 @@ function historyItem(
   };
 }
 
-function history(currentReleaseId = "release-live"): ReleaseHistoryResponse {
+function history(
+  currentReleaseId = "release-live",
+  currentReleaseRevision = releaseRevision(currentReleaseId),
+): ReleaseHistoryResponse {
   return {
     currentReleaseId,
+    currentReleaseRevision,
     historySiteUrl: "https://history.example/archive?source=saved",
     items: [
       historyItem(currentReleaseId, "Current generation", { current: true }),
@@ -304,6 +317,34 @@ describe("App", () => {
       "https://history.example/archive?source=saved&release=release-old",
     );
     expect(screen.getByLabelText("Describe the next change")).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Back to live" }));
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-live",
+    );
+    expect(screen.getByLabelText("Describe the next change")).toBeEnabled();
+  });
+
+  it("prefers a newer successful history release over retained stale queue state", async () => {
+    const staleState = deferred<ControlStateResponse>();
+    const newerHistory = deferred<ReleaseHistoryResponse>();
+    mocks.getState.mockReturnValueOnce(staleState.promise);
+    mocks.getHistory.mockReturnValueOnce(newerHistory.promise);
+    render(<App />);
+    await connect();
+
+    await settle(staleState, state("release-live", 1));
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-live",
+    );
+
+    await settle(newerHistory, history("release-newer", 2));
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-newer",
+    );
   });
 
   it("shows configuration failure copy while leaving the incomplete shell inert", async () => {
@@ -368,7 +409,7 @@ describe("App", () => {
     expect(screen.getByText("history unavailable")).toBeInTheDocument();
   });
 
-  it("focuses Close on history open and restores the header toggle on Escape", async () => {
+  it("restores the header toggle on both Close and Escape before hiding history", async () => {
     const user = userEvent.setup();
     render(<App />);
     await connect();
@@ -376,11 +417,21 @@ describe("App", () => {
 
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: "Close history" })).toHaveFocus();
+    const close = screen.getByRole("button", { name: "Close history" });
+    expect(close).toHaveFocus();
+
+    await user.click(close);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
+    expect(document.querySelector(".history-panel")).toHaveAttribute("aria-hidden", "true");
+
+    await user.click(toggle);
+    expect(close).toHaveFocus();
 
     await user.keyboard("{Escape}");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveFocus();
+    expect(document.querySelector(".history-panel")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("coalesces overlapping state refreshes into exactly one trailing reconciliation", async () => {

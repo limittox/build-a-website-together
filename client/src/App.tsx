@@ -73,9 +73,9 @@ export function App() {
   }, [config, history.refresh, refreshState]);
   const connection = useQueueEvents(refreshAll);
 
-  const closeHistory = useCallback((reason: "button" | "escape") => {
+  const closeHistory = useCallback((_reason: "button" | "escape") => {
+    historyToggle.current?.focus();
     setHistoryOpen(false);
-    if (reason === "escape") historyToggle.current?.focus();
   }, []);
 
   useEffect(() => {
@@ -103,10 +103,24 @@ export function App() {
   }, [refreshState]);
 
   const jobs = state?.jobs ?? [];
+  const historyHasNewerLiveRelease = Boolean(
+    history.data && state &&
+    history.data.currentReleaseRevision > state.currentReleaseRevision,
+  );
+  const historyHasCurrentSuccessfulSnapshot = Boolean(
+    history.data && stateError && !history.error,
+  );
+  const liveReleaseId = history.data && (
+    !state ||
+    historyHasNewerLiveRelease ||
+    historyHasCurrentSuccessfulSnapshot
+  )
+    ? history.data.currentReleaseId
+    : state?.currentReleaseId;
   const frameUrl = selected && history.data
     ? withRelease(history.data.historySiteUrl, selected.releaseId)
-    : config && state
-      ? withRelease(config.publicSiteUrl, state.currentReleaseId)
+    : config && liveReleaseId
+      ? withRelease(config.publicSiteUrl, liveReleaseId)
       : undefined;
   const queueAvailability = stateError
     ? "error"

@@ -22,6 +22,7 @@ export interface ControlConfigResponse {
 export interface ControlStateResponse {
   version: 1;
   currentReleaseId: string;
+  currentReleaseRevision: number;
   lastBuildError?: string;
   jobs: PublicJob[];
 }
@@ -38,6 +39,7 @@ export interface ReleaseHistoryItem {
 
 export interface ReleaseHistoryResponse {
   currentReleaseId: string;
+  currentReleaseRevision: number;
   historySiteUrl: string;
   items: ReleaseHistoryItem[];
 }

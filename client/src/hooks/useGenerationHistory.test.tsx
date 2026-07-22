@@ -38,6 +38,7 @@ function deferred<T>(): Deferred<T> {
 function history(releaseId = "release-live"): ReleaseHistoryResponse {
   return {
     currentReleaseId: releaseId,
+    currentReleaseRevision: 1,
     historySiteUrl: "https://history.example/",
     items: [{
       jobId: `job-${releaseId}`,
