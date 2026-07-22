@@ -6,10 +6,10 @@ import os from "node:os";
 import path from "node:path";
 
 const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-history-smoke-"));
-const { createControlServer } = await import("../dist/http/control-server.js");
-const { createSiteServer } = await import("../dist/http/site-server.js");
-const { ReleaseCatalog } = await import("../dist/releases/release-catalog.js");
-const { JobStore } = await import("../dist/store/job-store.js");
+const { createControlServer } = await import("../dist/server/http/control-server.js");
+const { createSiteServer } = await import("../dist/server/http/site-server.js");
+const { ReleaseCatalog } = await import("../dist/server/releases/release-catalog.js");
+const { JobStore } = await import("../dist/server/store/job-store.js");
 
 async function writeRelease(releaseId, marker) {
   const releaseDirectory = path.join(runtimeDirectory, "releases", releaseId);

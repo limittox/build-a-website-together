@@ -8,7 +8,7 @@ import process from "node:process";
 
 const projectRoot = process.cwd();
 const runtimeDirectory = await mkdtemp(path.join(os.tmpdir(), "build-together-smoke-"));
-const { runBuild } = await import("../dist/build/run-build.js");
+const { runBuild } = await import("../dist/server/build/run-build.js");
 
 async function verifyBuildSecretsAreScrubbed() {
   const workspace = path.join(runtimeDirectory, "secret-probe");
@@ -72,7 +72,7 @@ const controlUrl = `http://127.0.0.1:${controlPort}`;
 const siteUrl = `http://127.0.0.1:${sitePort}`;
 
 let serverOutput = "";
-const server = spawn(process.execPath, ["dist/index.js"], {
+const server = spawn(process.execPath, ["dist/server/index.js"], {
   cwd: projectRoot,
   env: {
     ...process.env,
