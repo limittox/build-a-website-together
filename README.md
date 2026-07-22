@@ -31,7 +31,7 @@ npm install
 npm run dev
 ```
 
-`npm run dev` starts Express on port 3000 and Vite on port 5173. Open the control interface at [http://localhost:5173](http://localhost:5173); Vite proxies `/api` requests to Express. The generated site is served separately at [http://localhost:4173](http://localhost:4173) and is normally viewed through the control interface.
+`npm run dev` starts Express on `CONTROL_PORT` (3000 by default) and Vite on port 5173. Open the control interface at [http://localhost:5173](http://localhost:5173); Vite loads the root `.env` file and proxies `/api` requests to the same `CONTROL_PORT`. A `CONTROL_PORT` already set in the process environment takes precedence over the root `.env` value. The generated site is served separately at [http://localhost:4173](http://localhost:4173) and is normally viewed through the control interface.
 
 For a production build, `npm run build` emits the compiled server in `dist/server` and the Vite client in `dist/client`. Express serves that immutable client in production while generated sites remain arbitrary, isolated iframe content.
 
@@ -133,6 +133,10 @@ npm run smoke
 ```
 
 The component tests cover the React control interface, hooks, focus behavior, archive preview, and failure recovery. The history smoke run checks archive selection, cookie isolation, expiry, pruning, and file serving. The main smoke run starts isolated production servers, verifies non-overlapping FIFO execution and automatic publication, checks generated-build isolation and built-client delivery, and exercises prompting and archive preview in Chromium.
+
+## Refactor rollback
+
+The rollback target for the React control-interface refactor is the pre-refactor base commit `582b8f3`, not the parent of the Task 7 cutover commit. Keep the refactor history intact and deploy a checkout of `582b8f3` if a full rollback is required. On 2026-07-22, an isolated detached checkout of that commit passed a clean Docker image build, container start, control health check, and generated-site health check.
 
 ## Production boundary
 

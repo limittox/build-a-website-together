@@ -1618,4 +1618,4 @@ git commit -m "docs: package and operate the React control interface"
 - [ ] The production Docker image contains both artifacts and retains current runtime hardening.
 - [ ] Manual desktop/mobile acceptance passes before deployment.
 - [ ] No generated-site source, API key, or server-only module is bundled into `dist/client`.
-- [ ] The branch remains rollback-safe because the cutover is isolated in Task 7's commit.
+- [x] The rollback target is the pre-refactor base commit `582b8f3`, not Task 7's parent; an isolated Docker build, container start, control health check, and generated-site health check passed from that commit on 2026-07-22.
