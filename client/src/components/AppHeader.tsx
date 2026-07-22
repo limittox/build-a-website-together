@@ -30,6 +30,7 @@ export function AppHeader(props: AppHeaderProps) {
         onClick={props.onHistoryToggle}
       >
         <QueueStatus jobs={props.jobs} connection={props.connection} />
+        {" "}
         <span className="pill-divider" aria-hidden="true" />
         <span>History</span>
       </button>
