@@ -132,6 +132,26 @@ describe("PromptComposer", () => {
     pending.resolve(accepted());
   });
 
+  it("preserves a newer draft typed while the accepted request is pending", async () => {
+    const pending = deferred<PromptAcceptedResponse>();
+    mocks.submitPrompt.mockReturnValue(pending.promise);
+    const { input, onAccepted, user } = renderComposer();
+
+    await user.type(input, "First accepted draft");
+    await user.click(screen.getByRole("button", { name: "Build it" }));
+    await user.type(input, " and the next idea");
+    expect(input).toHaveValue("First accepted draft and the next idea");
+
+    await act(async () => {
+      pending.resolve(accepted());
+      await pending.promise;
+    });
+
+    expect(input).toHaveValue("First accepted draft and the next idea");
+    expect(onAccepted).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status")).toHaveTextContent("Your build is next");
+  });
+
   it("blocks two synchronous form submissions before React rerenders", async () => {
     const pending = deferred<PromptAcceptedResponse>();
     mocks.submitPrompt.mockReturnValue(pending.promise);

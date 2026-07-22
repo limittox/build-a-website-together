@@ -23,7 +23,7 @@ describe("PreviewBanner", () => {
       minute: "2-digit",
     }).format(new Date("2026-07-22T01:05:00.000Z"));
     const { container } = render(
-      <PreviewBanner item={item(prompt)} onBackToLive={vi.fn()} />,
+      <PreviewBanner item={item(prompt)} focusRequest={1} onBackToLive={vi.fn()} />,
     );
     const description = container.querySelector<HTMLSpanElement>(".preview-banner span");
     const displayedPrompt = description?.textContent?.split(" · ")[1];
@@ -33,5 +33,36 @@ describe("PreviewBanner", () => {
     expect(displayedPrompt).toHaveLength(90);
     expect(description).not.toHaveTextContent(prompt);
     expect(screen.getByRole("button", { name: "Back to live" })).toHaveFocus();
+  });
+
+  it("focuses only for deliberate selection requests, not metadata refreshes", () => {
+    const initial = item("Old prompt");
+    const refreshed = { ...initial, prompt: "Refreshed prompt metadata" };
+    const { rerender } = render(
+      <>
+        <button type="button">Outside control</button>
+        <PreviewBanner item={initial} focusRequest={1} onBackToLive={vi.fn()} />
+      </>,
+    );
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    const back = screen.getByRole("button", { name: "Back to live" });
+    expect(back).toHaveFocus();
+    outside.focus();
+
+    rerender(
+      <>
+        <button type="button">Outside control</button>
+        <PreviewBanner item={refreshed} focusRequest={1} onBackToLive={vi.fn()} />
+      </>,
+    );
+    expect(outside).toHaveFocus();
+
+    rerender(
+      <>
+        <button type="button">Outside control</button>
+        <PreviewBanner item={refreshed} focusRequest={2} onBackToLive={vi.fn()} />
+      </>,
+    );
+    expect(back).toHaveFocus();
   });
 });

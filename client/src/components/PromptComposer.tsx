@@ -49,6 +49,7 @@ export const PromptComposer = forwardRef<HTMLTextAreaElement, PromptComposerProp
       event.preventDefault();
       const prompt = draft.trim();
       if (!prompt || submitting || previewing || submissionController.current) return;
+      const submittedDraft = draft;
       const controller = new AbortController();
       submissionController.current = controller;
       setSubmitting(true);
@@ -56,7 +57,9 @@ export const PromptComposer = forwardRef<HTMLTextAreaElement, PromptComposerProp
       try {
         const result = await submitPrompt(prompt, controller.signal);
         if (controller.signal.aborted) return;
-        setDraft("");
+        setDraft((currentDraft) => (
+          currentDraft === submittedDraft ? "" : currentDraft
+        ));
         setMessage(result.queuePosition > 1
           ? `Queued in position ${result.queuePosition}. It will publish automatically.`
           : "Your build is next and will publish automatically.");

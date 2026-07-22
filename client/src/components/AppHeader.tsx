@@ -1,7 +1,7 @@
 import type { RefObject } from "react";
 import type { PublicJob } from "../../../src/shared/contracts";
 import type { ConnectionState } from "../hooks/useQueueEvents";
-import { QueueStatus } from "./QueueStatus";
+import { QueueStatus, type QueueAvailability } from "./QueueStatus";
 
 export interface AppHeaderProps {
   historyOpen: boolean;
@@ -10,6 +10,7 @@ export interface AppHeaderProps {
   toggleRef: RefObject<HTMLButtonElement | null>;
   jobs: PublicJob[];
   connection: ConnectionState;
+  queueAvailability: QueueAvailability;
 }
 
 export function AppHeader(props: AppHeaderProps) {
@@ -29,7 +30,11 @@ export function AppHeader(props: AppHeaderProps) {
         disabled={!props.historyEnabled}
         onClick={props.onHistoryToggle}
       >
-        <QueueStatus jobs={props.jobs} connection={props.connection} />
+        <QueueStatus
+          jobs={props.jobs}
+          connection={props.connection}
+          availability={props.queueAvailability}
+        />
         {" "}
         <span className="pill-divider" aria-hidden="true" />
         <span>History</span>

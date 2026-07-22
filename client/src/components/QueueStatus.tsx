@@ -7,6 +7,8 @@ export interface QueuePresentation {
   activity: string;
 }
 
+export type QueueAvailability = "loading" | "ready" | "error";
+
 function shortPrompt(prompt: string, maximum = 74): string {
   return prompt.length > maximum ? `${prompt.slice(0, maximum - 1)}…` : prompt;
 }
@@ -14,7 +16,22 @@ function shortPrompt(prompt: string, maximum = 74): string {
 export function queuePresentation(
   jobs: PublicJob[],
   connection: ConnectionState,
+  availability: QueueAvailability = "ready",
 ): QueuePresentation {
+  if (availability === "error") {
+    return {
+      dot: "offline",
+      label: "Queue unavailable",
+      activity: "The latest shared queue state could not be loaded.",
+    };
+  }
+  if (availability === "loading") {
+    return {
+      dot: "offline",
+      label: "Loading queue",
+      activity: "Loading the shared queue.",
+    };
+  }
   if (connection === "reconnecting") {
     return {
       dot: "offline",
@@ -55,8 +72,13 @@ export function queuePresentation(
 export function QueueStatus(props: {
   jobs: PublicJob[];
   connection: ConnectionState;
+  availability?: QueueAvailability;
 }) {
-  const presentation = queuePresentation(props.jobs, props.connection);
+  const presentation = queuePresentation(
+    props.jobs,
+    props.connection,
+    props.availability,
+  );
   return (
     <>
       <span

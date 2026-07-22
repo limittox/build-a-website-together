@@ -26,14 +26,18 @@ export function App() {
   const [configError, setConfigError] = useState<string>();
   const [stateError, setStateError] = useState<string>();
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [previewFocusRequest, setPreviewFocusRequest] = useState(0);
   const stateRequest = useRef<Promise<void> | undefined>(undefined);
   const stateController = useRef<AbortController | undefined>(undefined);
+  const stateDirty = useRef(false);
+  const mounted = useRef(false);
   const historyToggle = useRef<HTMLButtonElement>(null);
   const historyClose = useRef<HTMLButtonElement>(null);
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
 
-  const refreshState = useCallback(() => {
+  const refreshState = useCallback(function refreshState(): Promise<void> {
     if (stateRequest.current && !stateController.current?.signal.aborted) {
+      stateDirty.current = true;
       return stateRequest.current;
     }
     const controller = new AbortController();
@@ -50,7 +54,12 @@ export function App() {
         }
       })
       .finally(() => {
-        if (stateRequest.current === request) stateRequest.current = undefined;
+        if (stateRequest.current !== request) return;
+        stateRequest.current = undefined;
+        if (stateDirty.current && mounted.current && !controller.signal.aborted) {
+          stateDirty.current = false;
+          void refreshState();
+        }
       });
     stateRequest.current = request;
     return request;
@@ -70,6 +79,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    mounted.current = true;
     const configController = new AbortController();
     void getConfig(configController.signal)
       .then((next) => {
@@ -85,6 +95,8 @@ export function App() {
     void refreshState();
 
     return () => {
+      mounted.current = false;
+      stateDirty.current = false;
       configController.abort();
       stateController.current?.abort();
     };
@@ -96,7 +108,16 @@ export function App() {
     : config && state
       ? withRelease(config.publicSiteUrl, state.currentReleaseId)
       : undefined;
-  const queueActivity = queuePresentation(jobs, connection).activity;
+  const queueAvailability = stateError
+    ? "error"
+    : state
+      ? "ready"
+      : "loading";
+  const queueActivity = queuePresentation(
+    jobs,
+    connection,
+    queueAvailability,
+  ).activity;
 
   const backToLive = useCallback(() => {
     clear();
@@ -114,15 +135,45 @@ export function App() {
           toggleRef={historyToggle}
           jobs={jobs}
           connection={connection}
+          queueAvailability={queueAvailability}
         />
         <div className="sr-only" aria-live="polite">
           <p>{queueActivity}</p>
-          {configError ? <p role="status">Configuration error: {configError}</p> : null}
-          {stateError ? <p role="status">Queue error: {stateError}</p> : null}
         </div>
+        <section className="control-notices" aria-label="Control interface status">
+          {!config && !configError ? (
+            <p className="control-notice" data-kind="loading" role="status">
+              Loading control configuration…
+            </p>
+          ) : null}
+          {configError ? (
+            <p className="control-notice" data-kind="error" role="alert">
+              <strong>Control configuration unavailable.</strong>
+              <span>{configError} Reload this page to try again.</span>
+            </p>
+          ) : null}
+          {!state && !stateError ? (
+            <p className="control-notice" data-kind="loading" role="status">
+              Loading the shared queue…
+            </p>
+          ) : null}
+          {stateError ? (
+            <p className="control-notice" data-kind="error" role="alert">
+              <strong>Shared queue temporarily unavailable.</strong>
+              <span>
+                {stateError}
+                {config ? " You can still submit a prompt while it reconnects." : ""}
+              </span>
+            </p>
+          ) : null}
+        </section>
         <div className="bottom-controls">
           {selected ? (
-            <PreviewBanner item={selected} onBackToLive={backToLive} />
+            <PreviewBanner
+              item={selected}
+              focusRequest={previewFocusRequest}
+              onBackToLive={backToLive}
+            />
           ) : null}
           {config ? (
             <PromptComposer
@@ -143,6 +194,7 @@ export function App() {
           onSelect={(item) => {
             setHistoryOpen(false);
             select(item);
+            setPreviewFocusRequest((request) => request + 1);
           }}
           {...(selected ? { selectedReleaseId: selected.releaseId } : {})}
           {...(history.error !== undefined ? { error: history.error } : {})}

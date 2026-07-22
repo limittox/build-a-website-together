@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { act, render, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReleaseHistoryResponse } from "../../../src/shared/contracts";
 import {
@@ -85,9 +85,12 @@ describe("useGenerationHistory", () => {
     expect(mocks.getHistory).toHaveBeenCalledOnce();
   });
 
-  it("returns the same promise for overlapping live refreshes", async () => {
+  it("coalesces overlapping refreshes into exactly one trailing reconciliation", async () => {
     const pending = deferred<ReleaseHistoryResponse>();
-    mocks.getHistory.mockReturnValue(pending.promise);
+    const trailing = deferred<ReleaseHistoryResponse>();
+    mocks.getHistory
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(trailing.promise);
     const { result } = renderHook(() => useGenerationHistory(false));
 
     let first: Promise<void> | undefined;
@@ -95,14 +98,25 @@ describe("useGenerationHistory", () => {
     act(() => {
       first = result.current.refresh();
       second = result.current.refresh();
+      void result.current.refresh();
     });
 
     expect(first).toBe(second);
     expect(mocks.getHistory).toHaveBeenCalledOnce();
     await act(async () => {
-      pending.resolve(history());
+      pending.resolve(history("release-stale"));
       await first;
     });
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledTimes(2));
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      trailing.resolve(history("release-fresh"));
+      await trailing.promise;
+    });
+    await waitFor(() => expect(result.current.data?.currentReleaseId).toBe("release-fresh"));
+    expect(mocks.getHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.loading).toBe(false);
   });
 
   it("retains successful data when a later refresh fails, then clears the error on success", async () => {
@@ -137,27 +151,44 @@ describe("useGenerationHistory", () => {
     });
   });
 
-  it("aborts an active request during cleanup and ignores its late result", async () => {
+  it("aborts cleanup and cannot overwrite a fresh remount with a late result", async () => {
     const pending = deferred<ReleaseHistoryResponse>();
-    mocks.getHistory.mockReturnValue(pending.promise);
-    const { result, unmount } = renderHook(() => useGenerationHistory(true));
+    const replacement = deferred<ReleaseHistoryResponse>();
+    mocks.getHistory
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(replacement.promise);
+    function Harness() {
+      const value = useGenerationHistory(true);
+      return <output>{value.data?.currentReleaseId ?? "empty"}</output>;
+    }
+    const firstView = render(<Harness />);
     const signal = mocks.getHistory.mock.calls[0]?.[0] as AbortSignal;
 
-    unmount();
+    firstView.unmount();
     expect(signal.aborted).toBe(true);
+    render(<Harness />);
     await act(async () => {
-      pending.resolve(history("release-late"));
+      replacement.resolve(history("release-fresh"));
+      await replacement.promise;
+    });
+    expect(await screen.findByText("release-fresh")).toBeInTheDocument();
+
+    await act(async () => {
+      pending.resolve(history("release-stale-late"));
       await pending.promise;
     });
-    expect(result.current.data).toBeUndefined();
+    expect(screen.getByText("release-fresh")).toBeInTheDocument();
+    expect(screen.queryByText("release-stale-late")).not.toBeInTheDocument();
   });
 
   it("replaces an aborted StrictMode setup request", async () => {
     const first = deferred<ReleaseHistoryResponse>();
     const replacement = deferred<ReleaseHistoryResponse>();
+    const trailing = deferred<ReleaseHistoryResponse>();
     mocks.getHistory
       .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(replacement.promise);
+      .mockReturnValueOnce(replacement.promise)
+      .mockReturnValueOnce(trailing.promise);
     let current: GenerationHistoryState | undefined;
     function Harness() {
       current = useGenerationHistory(true);
@@ -178,9 +209,20 @@ describe("useGenerationHistory", () => {
     });
     expect(current?.data).toBeUndefined();
 
+    act(() => {
+      void current?.refresh();
+    });
+    expect(mocks.getHistory).toHaveBeenCalledTimes(2);
+
     await act(async () => {
-      replacement.resolve(history("release-fresh"));
+      replacement.resolve(history("release-replacement"));
       await replacement.promise;
+    });
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledTimes(3));
+
+    await act(async () => {
+      trailing.resolve(history("release-fresh"));
+      await trailing.promise;
     });
     expect(current?.data?.currentReleaseId).toBe("release-fresh");
   });

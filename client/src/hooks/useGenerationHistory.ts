@@ -15,10 +15,12 @@ export function useGenerationHistory(enabled: boolean): GenerationHistoryState {
   const [loading, setLoading] = useState(false);
   const inFlight = useRef<Promise<void> | undefined>(undefined);
   const controller = useRef<AbortController | undefined>(undefined);
+  const dirty = useRef(false);
   const mounted = useRef(false);
 
-  const refresh = useCallback((): Promise<void> => {
+  const refresh = useCallback(function refresh(): Promise<void> {
     if (inFlight.current && !controller.current?.signal.aborted) {
+      dirty.current = true;
       return inFlight.current;
     }
     const nextController = new AbortController();
@@ -36,8 +38,16 @@ export function useGenerationHistory(enabled: boolean): GenerationHistoryState {
         }
       })
       .finally(() => {
-        if (inFlight.current === request) inFlight.current = undefined;
-        if (controller.current === nextController && mounted.current) setLoading(false);
+        if (inFlight.current !== request) return;
+        inFlight.current = undefined;
+        if (controller.current === nextController && mounted.current) {
+          if (dirty.current && !nextController.signal.aborted) {
+            dirty.current = false;
+            void refresh();
+          } else {
+            setLoading(false);
+          }
+        }
       });
     inFlight.current = request;
     return request;
@@ -48,6 +58,7 @@ export function useGenerationHistory(enabled: boolean): GenerationHistoryState {
     if (enabled) void refresh();
     return () => {
       mounted.current = false;
+      dirty.current = false;
       controller.current?.abort();
     };
   }, [enabled, refresh]);

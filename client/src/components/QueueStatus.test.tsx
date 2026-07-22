@@ -77,4 +77,15 @@ describe("queuePresentation", () => {
     expect(queuePresentation([job("running", prompt)], "connected").activity)
       .toBe(`Now building: ${"x".repeat(73)}…`);
   });
+
+  it("never reports Ready before state succeeds or after a state failure", () => {
+    expect(queuePresentation([], "connected", "loading")).toMatchObject({
+      label: "Loading queue",
+      dot: "offline",
+    });
+    expect(queuePresentation([], "connected", "error")).toMatchObject({
+      label: "Queue unavailable",
+      dot: "offline",
+    });
+  });
 });

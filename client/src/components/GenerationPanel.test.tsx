@@ -1,5 +1,5 @@
 import { createRef, type ComponentProps } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ReleaseHistoryItem } from "../../../src/shared/contracts";
@@ -148,6 +148,66 @@ describe("GenerationPanel", () => {
     );
 
     expect(screen.getByRole("button", { name: /Next generation/ })).toHaveFocus();
+  });
+
+  it("moves focus to the previous available row when there is no next row", () => {
+    const previous = item("release-previous", "Previous generation");
+    const focused = item("release-focused", "Focused generation");
+    const closeButtonRef = createRef<HTMLButtonElement>();
+    const props: ComponentProps<typeof GenerationPanel> = {
+      open: true,
+      items: [previous, focused],
+      loading: false,
+      closeButtonRef,
+      onClose: vi.fn(),
+      onSelect: vi.fn(),
+    };
+    const { rerender } = render(<GenerationPanel {...props} />);
+    screen.getByRole("button", { name: /Focused generation/ }).focus();
+
+    rerender(
+      <GenerationPanel
+        {...props}
+        items={[previous, { ...focused, available: false }]}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /Previous generation/ })).toHaveFocus();
+  });
+
+  it("moves focus to Close when no selectable row remains", () => {
+    const focused = item("release-focused", "Focused generation");
+    const closeButtonRef = createRef<HTMLButtonElement>();
+    const props: ComponentProps<typeof GenerationPanel> = {
+      open: true,
+      items: [focused],
+      loading: false,
+      closeButtonRef,
+      onClose: vi.fn(),
+      onSelect: vi.fn(),
+    };
+    const { rerender } = render(<GenerationPanel {...props} />);
+    screen.getByRole("button", { name: /Focused generation/ }).focus();
+
+    rerender(
+      <GenerationPanel {...props} items={[{ ...focused, available: false }]} />,
+    );
+
+    expect(closeButtonRef.current).toHaveFocus();
+  });
+
+  it("removes the Escape listener when the panel closes or unmounts", () => {
+    const onClose = vi.fn();
+    const { rerender, unmount, props } = renderPanel({ onClose });
+    onClose.mockClear();
+
+    rerender(<GenerationPanel {...props} open={false} />);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    unmount();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("does not reclaim focus after focus deliberately leaves the history list", () => {

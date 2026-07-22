@@ -14,10 +14,11 @@ function description(item: ReleaseHistoryItem): string {
 
 export function PreviewBanner(props: {
   item: ReleaseHistoryItem;
+  focusRequest: number;
   onBackToLive: () => void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => button.current?.focus(), []);
+  useEffect(() => button.current?.focus(), [props.focusRequest]);
 
   return (
     <section className="preview-banner" aria-live="polite">
