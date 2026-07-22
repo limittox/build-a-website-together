@@ -37,6 +37,17 @@ export function GenerationPanel(props: Props) {
     const container = list.current;
     if (!props.open || !previous || !container) return;
     const activeElement = document.activeElement;
+    const children = Array.from(container.children);
+    const buttons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button[data-release-id]"),
+    );
+    const same = buttons.find(
+      (button) => button.dataset.releaseId === previous.releaseId,
+    );
+    if (activeElement === document.body && same) {
+      focusedRow.current = undefined;
+      return;
+    }
     if (
       activeElement &&
       activeElement !== document.body &&
@@ -45,13 +56,6 @@ export function GenerationPanel(props: Props) {
       focusedRow.current = undefined;
       return;
     }
-    const children = Array.from(container.children);
-    const buttons = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("button[data-release-id]"),
-    );
-    const same = buttons.find(
-      (button) => button.dataset.releaseId === previous.releaseId,
-    );
     if (same) {
       same.focus();
       return;

@@ -180,6 +180,30 @@ describe("GenerationPanel", () => {
     expect(external).toHaveFocus();
   });
 
+  it("does not reclaim a still-available row after it is deliberately blurred", () => {
+    const closeButtonRef = createRef<HTMLButtonElement>();
+    const props: ComponentProps<typeof GenerationPanel> = {
+      open: true,
+      items: [current, old],
+      loading: false,
+      closeButtonRef,
+      onClose: vi.fn(),
+      onSelect: vi.fn(),
+    };
+    const { rerender } = render(<GenerationPanel {...props} />);
+    const oldRow = screen.getByRole("button", { name: /Old generation/ });
+    oldRow.focus();
+    oldRow.blur();
+    expect(document.body).toHaveFocus();
+
+    rerender(
+      <GenerationPanel {...props} items={[{ ...current }, { ...old }]} />,
+    );
+
+    expect(document.body).toHaveFocus();
+    expect(screen.getByRole("button", { name: /Old generation/ })).not.toHaveFocus();
+  });
+
   it("keeps unchanged release rows mounted by stable release ID when order changes", () => {
     const closeButtonRef = createRef<HTMLButtonElement>();
     const props: ComponentProps<typeof GenerationPanel> = {
