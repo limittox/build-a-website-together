@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Publisher } from "../../../src/releases/publisher";
+import { ReleaseArchiveStore } from "../../../src/releases/release-archive-store";
 import { ReleaseCatalog } from "../../../src/releases/release-catalog";
 import { JobStore } from "../../../src/store/job-store";
 import type { Job, PersistedState } from "../../../src/types";
@@ -239,15 +240,26 @@ describe("JobStore durable release revisions", () => {
       paths,
       new ReleaseCatalog(paths),
       { maxReleases: 100, maxStorageBytes: 100_000 },
+      new ReleaseArchiveStore(paths),
     );
 
     const first = await publisher.publish("same-job", workspace, {
       ok: false,
       log: "first attempt",
+    }, {
+      prompt: "Recovered publication",
+      title: "Recovered publication",
+      category: "experiment",
+      publishedAt: "2026-07-22T00:04:00.000Z",
     });
     const second = await publisher.publish("same-job", workspace, {
       ok: false,
       log: "recovered attempt",
+    }, {
+      prompt: "Recovered publication",
+      title: "Recovered publication",
+      category: "experiment",
+      publishedAt: "2026-07-22T00:04:00.000Z",
     });
 
     expect(first.releaseId).not.toBe(second.releaseId);

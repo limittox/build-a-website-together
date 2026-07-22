@@ -7,6 +7,7 @@ import type { RuntimePaths } from "../runtime/paths.js";
 import type { JobStore } from "../store/job-store.js";
 import { runBuild, type DockerBuildOptions } from "../build/run-build.js";
 import { Publisher } from "../releases/publisher.js";
+import { normalizeGenerationMetadata } from "../releases/generation-metadata.js";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.stack || error.message : String(error);
@@ -132,16 +133,19 @@ export class JobRunner {
           };
         }
 
+        const metadata = agentResult?.metadata ?? normalizeGenerationMetadata(job.prompt);
+        const publishedAt = new Date().toISOString();
         const publication = await this.#publisher.publish(
           job.id,
           workspace,
           buildResult,
+          { prompt: job.prompt, publishedAt, ...metadata },
         );
         try {
           await this.#store.recordPublication(job.id, {
             releaseId: publication.releaseId,
             publishedError: publication.publishedError,
-            finishedAt: new Date().toISOString(),
+            finishedAt: publishedAt,
             summary:
               agentResult?.summary ||
               (publication.publishedError
