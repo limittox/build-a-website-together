@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { access, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -27,6 +28,59 @@ async function waitFor(description, operation, timeoutMs = 5_000) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`Timed out waiting for ${description}.`, { cause: lastError });
+}
+
+async function launchWindowsManagedTree(name) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), `${name}-`));
+  const pidFile = path.join(directory, "descendants.json");
+  const childScript = path.join(directory, "child.mjs");
+  const leaderScript = path.join(directory, "leader.mjs");
+  await writeFile(
+    childScript,
+    `import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import process from "node:process";
+const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+  stdio: "ignore",
+});
+writeFileSync(process.argv[2], JSON.stringify({
+  leader: Number(process.argv[3]),
+  child: process.pid,
+  grandchild: grandchild.pid,
+}));
+if (process.send) process.send("ready");
+setInterval(() => {}, 1000);
+`,
+    "utf8",
+  );
+  await writeFile(
+    leaderScript,
+    `import { spawn } from "node:child_process";
+import process from "node:process";
+spawn(process.execPath, [process.argv[2], process.argv[3], String(process.pid)], {
+  stdio: ["ignore", "ignore", "ignore", "ipc"],
+});
+setInterval(() => {}, 1000);
+`,
+    "utf8",
+  );
+
+  const supervisor = spawnManagedProcess(
+    process.execPath,
+    [leaderScript, childScript, pidFile],
+    { stdio: "ignore", windowsHide: true },
+  );
+  const descendants = await waitFor(`${name} process PIDs`, async () => {
+    const parsed = JSON.parse(await readFile(pidFile, "utf8"));
+    return parsed.leader && parsed.child && parsed.grandchild ? parsed : undefined;
+  });
+  const jobPids = [descendants.leader, descendants.child, descendants.grandchild];
+  assert.equal(
+    jobPids.every((pid) => isProcessRunning(pid)),
+    true,
+    "the target job tree must be running before termination is injected",
+  );
+  return { directory, jobPids, supervisor };
 }
 
 test("scanBuildDirectory scans nested files without exposing matched secrets", async () => {
@@ -247,6 +301,114 @@ setInterval(() => {}, 1000);
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const scenario of [
+  {
+    name: "spawn failure",
+    invoke() {
+      const error = Object.assign(new Error("injected terminator spawn failure"), {
+        code: "ENOENT",
+      });
+      return { error, terminate: async () => { throw error; } };
+    },
+  },
+  {
+    name: "timeout",
+    invoke() {
+      const error = new Error("Timed out while terminating the Windows job object.");
+      return { error, terminate: async () => { throw error; } };
+    },
+  },
+  {
+    name: "exit 125",
+    invoke() {
+      return {
+        error: undefined,
+        terminate: async () => ({ code: 125, signal: null }),
+      };
+    },
+  },
+]) {
+  test(
+    `a Windows terminator ${scenario.name} still destroys and awaits the supervised job tree`,
+    { skip: process.platform !== "win32" },
+    async () => {
+      const fixture = await launchWindowsManagedTree(
+        `smoke-windows-${scenario.name.replaceAll(" ", "-")}`,
+      );
+      const supervisorPid = fixture.supervisor.pid;
+      const injected = scenario.invoke();
+      try {
+        await assert.rejects(
+          terminateProcessTree(fixture.supervisor, {
+            forceMs: 5_000,
+            runWindowsJobTermination: injected.terminate,
+          }),
+          (error) => {
+            if (injected.error) assert.equal(error, injected.error);
+            else assert.match(error.message, /exit code 125/);
+            return true;
+          },
+        );
+        await waitFor(
+          "the supervisor and injected-failure job tree to exit",
+          () => !isProcessRunning(supervisorPid) &&
+            fixture.jobPids.every((pid) => !isProcessRunning(pid)),
+        );
+        assert.notEqual(
+          fixture.supervisor.exitCode ?? fixture.supervisor.signalCode,
+          null,
+          "the supervisor exit must be awaited before preserving the helper failure",
+        );
+      } finally {
+        if (isProcessRunning(supervisorPid)) {
+          await terminateProcessTree(fixture.supervisor, { forceMs: 5_000 }).catch(() => {});
+        }
+        for (const pid of fixture.jobPids) {
+          if (!isProcessRunning(pid)) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+        await rm(fixture.directory, { recursive: true, force: true });
+      }
+    },
+  );
+}
+
+test(
+  "Windows helper and supervisor failures retain both causes",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const helperError = new Error("injected helper failure");
+    const supervisorError = new Error("injected supervisor kill failure");
+    const child = Object.assign(new EventEmitter(), {
+      pid: 2_147_480_002,
+      exitCode: null,
+      signalCode: null,
+      managedJob: { name: "test-job", readyEventName: "test-ready" },
+      kill() {
+        throw supervisorError;
+      },
+    });
+
+    await assert.rejects(
+      terminateProcessTree(child, {
+        forceMs: 10,
+        runWindowsJobTermination: async () => { throw helperError; },
+      }),
+      (error) => {
+        assert.equal(error instanceof AggregateError, true);
+        assert.match(error.message, /termination and supervisor fallback both failed/i);
+        assert.equal(error.errors[0], helperError);
+        assert.equal(error.errors[1] instanceof AggregateError, true);
+        assert.equal(error.errors[1].errors[0], supervisorError);
+        assert.match(error.errors[1].errors[1].message, /Failed to stop.*supervisor/);
+        return true;
+      },
+    );
+  },
+);
 
 test(
   "a Windows job cleans persistent descendants after the target leader exits",

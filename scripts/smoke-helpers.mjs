@@ -143,6 +143,36 @@ async function runWindowsJobTermination(managedJob, timeoutMs) {
   return result;
 }
 
+function failedWindowsJobTermination(result) {
+  const outcome = result.signal
+    ? `signal ${result.signal}`
+    : `exit code ${String(result.code)}`;
+  return new Error(`Windows job termination helper failed with ${outcome}.`);
+}
+
+async function terminateWindowsSupervisor(child, timeoutMs) {
+  let killError;
+  if (!hasExited(child)) {
+    try {
+      child.kill();
+    } catch (error) {
+      killError = error;
+    }
+  }
+
+  const childExited = await waitForChildExit(child, timeoutMs);
+  if (childExited) return;
+
+  const timeoutError = new Error("Failed to stop the Windows job-object supervisor.");
+  if (killError) {
+    throw new AggregateError(
+      [killError, timeoutError],
+      "Could not terminate and await the Windows job-object supervisor.",
+    );
+  }
+  throw timeoutError;
+}
+
 export function spawnManagedProcess(command, args, options = {}) {
   if (process.platform === "win32") {
     const identifier = randomUUID();
@@ -240,25 +270,50 @@ export async function verifyContaminatedBuildRecovery({
   }
 }
 
-export async function terminateProcessTree(child, { graceMs = 5_000, forceMs = 5_000 } = {}) {
+export async function terminateProcessTree(child, {
+  graceMs = 5_000,
+  forceMs = 5_000,
+  runWindowsJobTermination: terminateWindowsJob = runWindowsJobTermination,
+} = {}) {
   if (!child?.pid) return;
 
   if (process.platform === "win32") {
     if (child.managedJob) {
       if (hasExited(child)) return;
-      const result = await runWindowsJobTermination(child.managedJob, forceMs);
-      if (result.code !== 0 && result.code !== 3) {
-        throw new Error("Failed to terminate the complete Windows job object.");
+      let helperError;
+      let result;
+      try {
+        result = await terminateWindowsJob(child.managedJob, forceMs);
+        if (result.code !== 0 && result.code !== 3) {
+          helperError = failedWindowsJobTermination(result);
+        }
+      } catch (error) {
+        helperError = error;
       }
-      if (result.code === 3 && !hasExited(child)) child.kill();
-      let childExited = await waitForChildExit(child, forceMs);
-      if (!childExited) {
-        child.kill();
-        childExited = await waitForChildExit(child, forceMs);
+
+      let supervisorError;
+      if (helperError || result?.code === 3) {
+        try {
+          await terminateWindowsSupervisor(child, forceMs);
+        } catch (error) {
+          supervisorError = error;
+        }
+      } else if (!(await waitForChildExit(child, forceMs))) {
+        try {
+          await terminateWindowsSupervisor(child, forceMs);
+        } catch (error) {
+          supervisorError = error;
+        }
       }
-      if (!childExited) {
-        throw new Error("Failed to stop the Windows job-object supervisor.");
+
+      if (helperError && supervisorError) {
+        throw new AggregateError(
+          [helperError, supervisorError],
+          "Windows job termination and supervisor fallback both failed.",
+        );
       }
+      if (helperError) throw helperError;
+      if (supervisorError) throw supervisorError;
       return;
     }
 
