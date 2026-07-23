@@ -26,6 +26,7 @@ export function AppHeader(props: AppHeaderProps) {
         className="queue-pill"
         id="history-toggle"
         type="button"
+        aria-controls="generation-archive"
         aria-expanded={props.historyOpen}
         disabled={!props.historyEnabled}
         onClick={props.onHistoryToggle}
@@ -37,7 +38,7 @@ export function AppHeader(props: AppHeaderProps) {
         />
         {" "}
         <span className="pill-divider" aria-hidden="true" />
-        <span>History</span>
+        <span>Archive</span>
       </button>
     </header>
   );

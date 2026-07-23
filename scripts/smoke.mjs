@@ -327,44 +327,110 @@ try {
   });
   const uiResult = await waitForJob(uiJob.id);
   assert.equal(uiResult.job.status, "published");
-  await page.getByRole("button", { name: /History/ }).click();
-  const historyToggleButton = page.getByRole("button", { name: /History/ });
-  const closeHistoryButton = page.getByRole("button", { name: "Close history" });
-  await closeHistoryButton.waitFor();
+  const archiveToggle = page.getByRole("button", { name: /Archive/ });
+  await archiveToggle.click();
+  const workspace = page.getByRole("dialog", { name: "Explore generations" });
+  const heading = workspace.getByRole("heading", { name: "Explore generations" });
   assert.equal(
-    await closeHistoryButton.evaluate((button) => button === document.activeElement),
+    await heading.evaluate((element) => element === document.activeElement),
     true,
-    "Opening Generation Archive should move focus to Close history.",
+    "Opening the archive should focus its heading.",
   );
-  await closeHistoryButton.click();
+  await workspace.getByRole("button", { name: "Close archive" }).click();
+  await workspace.waitFor({ state: "detached" });
   assert.equal(
-    await historyToggleButton.evaluate((button) => button === document.activeElement),
+    await archiveToggle.evaluate((button) => button === document.activeElement),
     true,
-    "Close history should restore focus before the panel becomes hidden.",
+    "Close archive should restore the archive toggle focus.",
   );
-  assert.equal(await page.locator(".history-panel").getAttribute("aria-hidden"), "true");
-  await historyToggleButton.click();
+  await archiveToggle.click();
+  await workspace.waitFor();
   await page.keyboard.press("Escape");
+  await workspace.waitFor({ state: "detached" });
   assert.equal(
-    await historyToggleButton.evaluate((button) => button === document.activeElement),
+    await archiveToggle.evaluate((button) => button === document.activeElement),
     true,
-    "Escape should restore focus before the panel becomes hidden.",
+    "Escape should restore the archive toggle focus.",
   );
-  assert.equal(await page.locator(".history-panel").getAttribute("aria-hidden"), "true");
-  await historyToggleButton.click();
-  await page.locator(".history-item:not(.is-current):not(.is-expired)").first().click();
+  await archiveToggle.click();
+  await workspace.waitFor();
+  const frame = page.getByTitle("The shared generated website");
+  const newestLiveFrameUrl = await frame.getAttribute("src");
+  assert.ok(newestLiveFrameUrl);
+  const nonCurrentAvailableCard = workspace
+    .locator("button.generation-card")
+    .filter({ hasNotText: /Current|Unavailable/ })
+    .first();
+  const selectedArchiveReleaseId = await nonCurrentAvailableCard.getAttribute("data-release-id");
+  assert.ok(selectedArchiveReleaseId);
+  await nonCurrentAvailableCard.click();
+  assert.equal(
+    await frame.getAttribute("src"),
+    newestLiveFrameUrl,
+    "Opening generation details must not switch the live iframe.",
+  );
+  await workspace.getByRole("button", { name: "View generation" }).click();
   const backToLiveButton = page.getByRole("button", { name: "Back to live" });
   await backToLiveButton.waitFor();
+  const historyFrameUrl = await frame.getAttribute("src");
+  assert.ok(historyFrameUrl);
+  assert.equal(new URL(historyFrameUrl).hostname, "history.localhost");
+  assert.notEqual(historyFrameUrl, newestLiveFrameUrl);
+  assert.equal(new URL(historyFrameUrl).searchParams.get("release"), selectedArchiveReleaseId);
   assert.equal(await page.getByLabel("Describe the next change").isDisabled(), true);
-  await page.getByRole("button", { name: /History/ }).click();
-  await page.locator(".history-item:not(.is-current):not(.is-expired)").last().click();
-  assert.equal(
-    await backToLiveButton.evaluate((button) => button === document.activeElement),
-    true,
-    "Every deliberate archive selection should move focus to Back to live.",
+  const newer = await submit("publish a newer release while the archive preview remains pinned");
+  const newerResult = await waitForJob(newer.job.id);
+  assert.equal(newerResult.job.status, "published");
+  assert.ok(newerResult.job.releaseId);
+  const newerLiveFrameUrl = new URL(siteUrl);
+  newerLiveFrameUrl.searchParams.set("release", newerResult.job.releaseId);
+  await archiveToggle.click();
+  await workspace.waitFor();
+  const newerPublishedCard = workspace.locator(
+    `button.generation-card[data-release-id="${newerResult.job.releaseId}"]`,
   );
+  await waitFor("the browser SSE update to refresh the archive", async () =>
+    await newerPublishedCard.count() === 1);
+  assert.equal(
+    await frame.getAttribute("src"),
+    historyFrameUrl,
+    "A live SSE publication must not replace the pinned archive iframe.",
+  );
+  await workspace.getByRole("button", { name: "Close archive" }).click();
+  await workspace.waitFor({ state: "detached" });
   await backToLiveButton.click();
   assert.equal(await page.getByLabel("Describe the next change").isEnabled(), true);
+  await waitFor("the newest live release after leaving archive preview", async () =>
+    await frame.getAttribute("src") === newerLiveFrameUrl.toString());
+  await archiveToggle.click();
+  await workspace.waitFor();
+  const workingCards = workspace.locator("button.generation-card");
+  const generationSearch = workspace.getByLabel("Search generations");
+  await generationSearch.fill(`smoke-generation-miss-${randomUUID()}`);
+  assert.equal(
+    await workingCards.count(),
+    0,
+    "A nonmatching generation search should return no cards.",
+  );
+  await generationSearch.fill("calm green reading room");
+  assert.equal(
+    await workingCards.count(),
+    1,
+    "The repair prompt search should return exactly one working generation.",
+  );
+  assert.equal(
+    await workingCards.first().getAttribute("data-release-id"),
+    repairResult.job.releaseId,
+    "The prompt search should return the intended repair generation.",
+  );
+  await generationSearch.fill("");
+  await workspace.getByLabel("Failed").check();
+  const failedCards = workspace.locator("button.generation-card");
+  assert.equal(await failedCards.count(), 1, "The Failed filter should show the failed release.");
+  await generationSearch.fill("deliberately invalid");
+  assert.equal(await failedCards.count(), 1, "Search should match the failed generation prompt.");
+  await workspace.getByRole("button", { name: "Close archive" }).click();
+  await workspace.waitFor({ state: "detached" });
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileSubmitButton = page.getByRole("button", { name: "Build it", exact: true });
   assert.equal(
@@ -374,7 +440,7 @@ try {
   );
   assert.equal(await mobileSubmitButton.isVisible(), true);
   await page.close();
-  console.log("✓ the production React UI submits, previews history, and returns live");
+  console.log("✓ the production React UI explores archive details before viewing and returns live");
   console.log("\nMVP smoke verification passed.");
 } catch (error) {
   console.error(error);

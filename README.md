@@ -13,7 +13,7 @@ The generated page can break itself. The prompt composer cannot: the immutable R
 - Arbitrary frontend source and npm dependency edits
 - Automatic static builds and immutable releases
 - Automatic build-error releases
-- Live queue state and recent prompt history over server-sent events
+- Live queue state and a searchable generation archive of screenshot cards over server-sent events
 - A deterministic mock agent for local demos and verification
 
 The MVP deliberately does not generate backend routes, synchronize arbitrary in-page state, or run multiple queue workers.
@@ -65,11 +65,24 @@ runtime/
 ├── site-source/               canonical source for the next agent
 ├── workspaces/                temporary per-job editing directories
 └── releases/                  immutable successful or error releases
+    └── <release-id>/
+        ├── ...                 generated static files
+        └── .archive/
+            ├── manifest.json   generation metadata and capture state
+            └── thumbnail.jpg   retained screenshot preview
 ```
 
-For each job, the worker copies canonical source into a fresh workspace, lets the agent edit it, installs dependencies, runs the frontend build, preserves the edited source, and publishes either `dist/` or an error page. A later job therefore sees broken source plus the previous build error and can repair it.
+For each job, the worker copies canonical source into a fresh workspace, lets the agent edit it, installs dependencies, runs the frontend build, preserves the edited source, and publishes either `dist/` or an error page. A later job therefore sees broken source plus the previous build error and can repair it. The `.archive/manifest.json` and `.archive/thumbnail.jpg` files are control-plane archive artifacts, not routes served by generated sites.
 
 Interrupted `running` jobs return to the queue when the server restarts.
+
+## Generation archive
+
+The Archive workspace presents searchable screenshot cards instead of prompt rows. Each published generation receives an AI-provided title and one fixed category: `game`, `tool`, `art`, `website`, or `experiment`. Use the **Working** and **Failed** filters, category filters, and title-or-prompt search to locate a release.
+
+Opening a card shows its details without changing the iframe. Choose **View generation** explicitly to preview that retained release on the archive origin; **Back to live** returns the iframe and prompt composer to the newest live release. Older retained releases without an archive manifest use a safe legacy title/category fallback so they remain discoverable.
+
+Production includes the project-pinned Playwright Chromium. Screenshot capture runs asynchronously with single concurrency, so publication never waits for a preview. If Chromium is unavailable, releases, the queue, and the archive remain available with placeholder cards instead of screenshots.
 
 ## Configuration
 
@@ -108,6 +121,7 @@ GET  /health          process health and agent mode
 GET  /api/config      browser-safe configuration
 GET  /api/state       current release and recent jobs
 GET  /api/history     published generation metadata and artifact availability
+GET  /api/history/:releaseId/thumbnail  immutable JPEG thumbnail when ready
 POST /api/prompts     enqueue { "prompt": "..." }
 GET  /api/events      server-sent queue/release events
 ```
@@ -132,7 +146,7 @@ npm run smoke:history
 npm run smoke
 ```
 
-The component tests cover the React control interface, hooks, focus behavior, archive preview, and failure recovery. The history smoke run checks archive selection, cookie isolation, expiry, pruning, and file serving. The main smoke run starts isolated production servers, verifies non-overlapping FIFO execution and automatic publication, checks generated-build isolation and built-client delivery, and exercises prompting and archive preview in Chromium.
+The component tests cover the React control interface, hooks, focus behavior, archive preview, and failure recovery. The history smoke run checks enriched archive metadata, asynchronous thumbnail state transitions, thumbnail HTTP headers, archive selection, cookie isolation, expiry, pruning, and file serving. The main smoke run starts isolated production servers, verifies non-overlapping FIFO execution and automatic publication, checks generated-build isolation and built-client delivery, and exercises archive focus, details-before-view, search, filtering, and preview return in Chromium.
 
 ## Refactor rollback
 
@@ -143,6 +157,8 @@ The rollback target for the React control-interface refactor is the pre-refactor
 Local development runs dependency installation and builds as restricted child processes in temporary workspaces, with install scripts disabled, a scrubbed environment, isolated npm configuration, and wall-clock limits.
 
 The bundled production stack uses disposable Docker containers. Each generated build receives a read-only source mount, a size-limited in-memory workspace, explicit CPU/memory/process/time limits, no host credentials, no Docker socket, and no network during the frontend build. Dependency installation has temporary network access with package scripts disabled. Only a validated, size-limited `dist/` directory is copied back to the application.
+
+The unprivileged application container keeps Chromium's sandbox enabled. `deploy/chromium-seccomp.json` is the verbatim Playwright v1.61.1 [official Docker seccomp profile](https://raw.githubusercontent.com/microsoft/playwright/v1.61.1/utils/docker/seccomp_profile.json); it retains Docker's default syscall policy while allowing the user-namespace operations Chromium needs. Compose applies that profile alongside `no-new-privileges`, a read-only root filesystem, and the `node` user. It drops every capability, then narrowly restores only `SYS_CHROOT`, which Chromium requires to establish its own sandbox; it does not grant `SYS_ADMIN`. Keep the profile tag aligned with the lockfile-pinned Playwright version.
 
 The clean production scaling path is to replace the JSON `JobStore` with PostgreSQL and the in-process runner with Redis/BullMQ while retaining the same job and publishing interfaces. Serve the immutable control plane and generated site from separate domains.
 

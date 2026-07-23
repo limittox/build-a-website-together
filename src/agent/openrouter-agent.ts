@@ -1,4 +1,5 @@
 import type { AppConfig } from "../config.js";
+import { normalizeGenerationMetadata } from "../releases/generation-metadata.js";
 import type { Agent, AgentContext, AgentResult } from "../types.js";
 import { WorkspaceTools, type ToolName } from "./tools.js";
 
@@ -91,8 +92,18 @@ const TOOL_DEFINITIONS = [
       description: "Finish after the requested frontend changes have been written.",
       parameters: {
         type: "object",
-        properties: { summary: { type: "string" } },
-        required: ["summary"],
+        properties: {
+          summary: { type: "string" },
+          title: {
+            type: "string",
+            description: "A short human-readable title, approximately two to six words.",
+          },
+          category: {
+            type: "string",
+            enum: ["game", "tool", "art", "website", "experiment"],
+          },
+        },
+        required: ["summary", "title", "category"],
         additionalProperties: false,
       },
     },
@@ -103,7 +114,7 @@ const SYSTEM_PROMPT = `You are the coding agent for one globally shared, mutable
 
 The visitor's prompt is authoritative for the generated frontend. Make the requested change, even when it radically replaces or intentionally breaks the current site. Do not merely explain how to do it.
 
-You have access only to the complete mutable frontend workspace through file tools. You cannot and must not access the queue, host application, environment variables, credentials, or control-plane source. Keep the project frontend-only. You may change package.json and use frontend npm packages. Inspect relevant files before editing. Call finish only after writing all required changes.`;
+You have access only to the complete mutable frontend workspace through file tools. You cannot and must not access the queue, host application, environment variables, credentials, or control-plane source. Keep the project frontend-only. You may change package.json and use frontend npm packages. Inspect relevant files before editing. Call finish only after writing all required changes. When you finish, provide a short gallery title and choose exactly one category: game, tool, art, website, or experiment.`;
 
 function parseArguments(value: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(value || "{}");
@@ -153,6 +164,7 @@ export class OpenRouterAgent implements Agent {
         return {
           summary: assistant.content?.trim() || "Agent finished without a summary.",
           model: this.#config.openRouterModel,
+          metadata: normalizeGenerationMetadata(prompt),
         };
       }
 
@@ -165,6 +177,10 @@ export class OpenRouterAgent implements Agent {
             return {
               summary: typeof summary === "string" ? summary : "Frontend updated.",
               model: this.#config.openRouterModel,
+              metadata: normalizeGenerationMetadata(prompt, {
+                title: argumentsValue.title,
+                category: argumentsValue.category,
+              }),
             };
           }
 

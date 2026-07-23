@@ -5,7 +5,7 @@ import type {
 } from "../../src/shared/contracts";
 import { errorMessage, getConfig, getState } from "./api/control-api";
 import { AppHeader } from "./components/AppHeader";
-import { GenerationPanel } from "./components/GenerationPanel";
+import { GenerationWorkspace } from "./components/generations/GenerationWorkspace";
 import { GeneratedSiteFrame } from "./components/GeneratedSiteFrame";
 import { PreviewBanner } from "./components/PreviewBanner";
 import { PromptComposer } from "./components/PromptComposer";
@@ -32,8 +32,8 @@ export function App() {
   const stateDirty = useRef(false);
   const mounted = useRef(false);
   const historyToggle = useRef<HTMLButtonElement>(null);
-  const historyClose = useRef<HTMLButtonElement>(null);
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
+  const restoreHistoryToggleFocus = useRef(false);
 
   const refreshState = useCallback(function refreshState(): Promise<void> {
     if (stateRequest.current && !stateController.current?.signal.aborted) {
@@ -74,9 +74,16 @@ export function App() {
   const connection = useQueueEvents(refreshAll);
 
   const closeHistory = useCallback((_reason: "button" | "escape") => {
-    historyToggle.current?.focus();
+    restoreHistoryToggleFocus.current = true;
     setHistoryOpen(false);
   }, []);
+
+  useEffect(() => {
+    if (!historyOpen && restoreHistoryToggleFocus.current) {
+      historyToggle.current?.focus();
+      restoreHistoryToggleFocus.current = false;
+    }
+  }, [historyOpen]);
 
   useEffect(() => {
     mounted.current = true;
@@ -132,8 +139,20 @@ export function App() {
 
   return (
     <>
-      <GeneratedSiteFrame {...(frameUrl ? { src: frameUrl } : {})} />
+      <GeneratedSiteFrame inert={historyOpen} {...(frameUrl ? { src: frameUrl } : {})} />
       <main className="control-layer" aria-label="Build a Website Together">
+        <div
+          className="control-interface"
+          {...(historyOpen ? { "aria-hidden": true, inert: true } : {})}
+          onPointerDownCapture={historyOpen ? (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          } : undefined}
+          onClickCapture={historyOpen ? (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          } : undefined}
+        >
         <AppHeader
           historyOpen={historyOpen}
           historyEnabled={Boolean(config)}
@@ -191,18 +210,19 @@ export function App() {
             />
           ) : null}
         </div>
-        <GenerationPanel
+        </div>
+        {historyOpen ? <div className="generation-archive-backdrop" aria-hidden="true" /> : null}
+        <GenerationWorkspace
           open={historyOpen}
           items={history.data?.items ?? []}
           loading={history.loading}
-          closeButtonRef={historyClose}
           onClose={closeHistory}
-          onSelect={(item) => {
+          onView={(item) => {
             setHistoryOpen(false);
             select(item);
             setPreviewFocusRequest((request) => request + 1);
           }}
-          {...(selected ? { selectedReleaseId: selected.releaseId } : {})}
+          {...(selected ? { previewReleaseId: selected.releaseId } : {})}
           {...(history.error !== undefined ? { error: history.error } : {})}
         />
       </main>

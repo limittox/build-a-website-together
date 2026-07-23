@@ -1,5 +1,6 @@
 import { access, lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { isReleaseId } from "../releases/release-catalog.js";
 import type { RuntimePaths } from "../runtime/paths.js";
@@ -71,7 +72,7 @@ async function isSafeFile(root: string, target: string): Promise<boolean> {
   }
 }
 
-async function currentReleaseDirectory(paths: RuntimePaths): Promise<string> {
+async function currentReleaseDirectory(paths: RuntimePaths): Promise<string | undefined> {
   const pointer = JSON.parse(
     await readFile(paths.currentReleaseFile, "utf8"),
   ) as Partial<ReleasePointer>;
@@ -81,7 +82,34 @@ async function currentReleaseDirectory(paths: RuntimePaths): Promise<string> {
   ) {
     throw new Error("The current release pointer is invalid.");
   }
-  return path.join(paths.releases, pointer.releaseId);
+  return trustedReleaseDirectory(paths, pointer.releaseId);
+}
+
+function samePath(left: string, right: string): boolean {
+  const normalizedLeft = path.resolve(left);
+  const normalizedRight = path.resolve(right);
+  return process.platform === "win32"
+    ? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
+    : normalizedLeft === normalizedRight;
+}
+
+async function trustedReleaseDirectory(
+  paths: RuntimePaths,
+  releaseId: string,
+): Promise<string | undefined> {
+  if (!isReleaseId(releaseId)) return undefined;
+  const releaseDirectory = path.join(paths.releases, releaseId);
+  try {
+    const releasesDirectory = await realpath(paths.releases);
+    const details = await lstat(releaseDirectory);
+    if (!details.isDirectory() || details.isSymbolicLink()) return undefined;
+    const resolvedRelease = await realpath(releaseDirectory);
+    return samePath(resolvedRelease, path.join(releasesDirectory, releaseId))
+      ? releaseDirectory
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function archiveReleaseDirectory(
@@ -90,15 +118,7 @@ async function archiveReleaseDirectory(
 ): Promise<string | undefined> {
   if (!releaseId || !isReleaseId(releaseId)) return undefined;
 
-  const releaseDirectory = path.join(paths.releases, releaseId);
-  try {
-    const details = await lstat(releaseDirectory);
-    return details.isDirectory() && !details.isSymbolicLink()
-      ? releaseDirectory
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  return trustedReleaseDirectory(paths, releaseId);
 }
 
 function archiveUnavailable(response: Response, options: SiteServerOptions): void {
@@ -124,6 +144,10 @@ export function createSiteServer(
     next: NextFunction,
   ) => {
     try {
+      if (request.path === "/.archive" || request.path.startsWith("/.archive/")) {
+        response.status(404).type("text").send("Not found");
+        return;
+      }
       const isArchiveHost = request.hostname.toLowerCase() ===
         options.historyDomain.toLowerCase();
       const isArchiveEntryNavigation = isArchiveHost &&
