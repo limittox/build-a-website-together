@@ -111,6 +111,16 @@ describe("filterGenerations", () => {
     expect(source.map((entry) => entry.key)).toEqual(sourceKeys);
   });
 
+  it("keeps callers that provide raw release arrays compatible", () => {
+    const releases = [working, newest];
+    const emptyReleases: ReleaseHistoryItem[] = [];
+
+    expect(filterGenerations(releases, DEFAULT_GENERATION_FILTERS)
+      .map((release) => release.releaseId)).toEqual(["newest", "working"]);
+    expect(releases).toEqual([working, newest]);
+    expect(filterGenerations(emptyReleases, DEFAULT_GENERATION_FILTERS)).toEqual([]);
+  });
+
   it("shows activities only for the working, all-category view", () => {
     const source = entries([working, failed, newest]);
 

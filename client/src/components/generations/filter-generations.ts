@@ -1,5 +1,6 @@
 import type {
   GenerationCategory,
+  ReleaseHistoryItem,
 } from "../../../../src/shared/contracts";
 import type {
   ActivityArchiveEntry,
@@ -22,7 +23,7 @@ export const DEFAULT_GENERATION_FILTERS: GenerationFilters = {
   category: "all",
 };
 
-export function filterGenerations(
+function filterArchiveEntries(
   entries: ArchiveEntry[],
   filters: GenerationFilters,
 ): ArchiveEntry[] {
@@ -52,4 +53,48 @@ export function filterGenerations(
     .toSorted((left, right) =>
       Date.parse(right.release.publishedAt) - Date.parse(left.release.publishedAt));
   return [...activity, ...releases];
+}
+
+function isArchiveEntry(
+  entry: ArchiveEntry | ReleaseHistoryItem,
+): entry is ArchiveEntry {
+  return "kind" in entry;
+}
+
+function releaseEntry(release: ReleaseHistoryItem): ReleaseArchiveEntry {
+  return {
+    kind: "release",
+    key: `release:${release.releaseId}`,
+    jobId: release.jobId,
+    release,
+  };
+}
+
+export function filterGenerations(
+  entries: ArchiveEntry[],
+  filters: GenerationFilters,
+): ArchiveEntry[];
+export function filterGenerations(
+  releases: ReleaseHistoryItem[],
+  filters: GenerationFilters,
+): ReleaseHistoryItem[];
+export function filterGenerations(
+  entries: ArchiveEntry[] | ReleaseHistoryItem[],
+  filters: GenerationFilters,
+): ArchiveEntry[] | ReleaseHistoryItem[] {
+  const firstEntry = entries.at(0);
+  if (!firstEntry) return [];
+  if (isArchiveEntry(firstEntry)) {
+    return filterArchiveEntries(entries as ArchiveEntry[], filters);
+  }
+
+  return filterArchiveEntries(
+    (entries as ReleaseHistoryItem[]).map(releaseEntry),
+    filters,
+  ).map((entry) => {
+    if (entry.kind !== "release") {
+      throw new Error("Legacy release filtering cannot produce activity entries.");
+    }
+    return entry.release;
+  });
 }
