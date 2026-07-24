@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ReleaseHistoryItem } from "../../../../src/shared/contracts";
+import type {
+  PublicJob,
+  ReleaseHistoryItem,
+} from "../../../../src/shared/contracts";
+import { composeArchiveEntries } from "./archive-entries";
 import {
   DEFAULT_GENERATION_FILTERS,
   filterGenerations,
@@ -24,6 +28,16 @@ function item(
   };
 }
 
+function job(id: string, overrides: Partial<PublicJob> = {}): PublicJob {
+  return {
+    id,
+    prompt: "A generation in progress",
+    status: "queued",
+    createdAt: "2026-07-22T01:05:00.000Z",
+    ...overrides,
+  };
+}
+
 describe("filterGenerations", () => {
   const working = item("working", {
     title: "Ocean atlas",
@@ -44,38 +58,44 @@ describe("filterGenerations", () => {
     category: "website",
     publishedAt: "2026-07-23T01:05:00.000Z",
   });
+  const running = job("running", { status: "running" });
+  const queued = job("queued", { prompt: "Queued-only phrase" });
+
+  function entries(releases: ReleaseHistoryItem[]) {
+    return composeArchiveEntries([running, queued], releases);
+  }
 
   it("uses default filters to exclude published errors", () => {
-    expect(filterGenerations([working, failed], DEFAULT_GENERATION_FILTERS))
-      .toEqual([working]);
+    expect(filterGenerations(composeArchiveEntries([], [working, failed]), DEFAULT_GENERATION_FILTERS)
+      .map((entry) => entry.key)).toEqual(["release:working"]);
   });
 
   it("uses the Failed filter to exclude working items", () => {
-    expect(filterGenerations([working, failed], {
+    expect(filterGenerations(composeArchiveEntries([], [working, failed]), {
       ...DEFAULT_GENERATION_FILTERS,
       status: "failed",
-    })).toEqual([failed]);
+    }).map((entry) => entry.key)).toEqual(["release:failed"]);
   });
 
   it("matches title and prompt-only text case-insensitively", () => {
-    expect(filterGenerations([working, failed], {
+    expect(filterGenerations(composeArchiveEntries([], [working, failed]), {
       ...DEFAULT_GENERATION_FILTERS,
       query: "OCEAN",
-    })).toEqual([working]);
-    expect(filterGenerations([working, failed], {
+    }).map((entry) => entry.key)).toEqual(["release:working"]);
+    expect(filterGenerations(composeArchiveEntries([], [working, failed]), {
       ...DEFAULT_GENERATION_FILTERS,
       query: "SUDOKU",
       status: "failed",
-    })).toEqual([failed]);
+    }).map((entry) => entry.key)).toEqual(["release:failed"]);
   });
 
   it("combines category, status, and query filters with AND", () => {
-    expect(filterGenerations([working, failed, newest], {
+    expect(filterGenerations(composeArchiveEntries([], [working, failed, newest]), {
       query: "planner",
       status: "failed",
       category: "tool",
-    })).toEqual([failed]);
-    expect(filterGenerations([working, failed, newest], {
+    }).map((entry) => entry.key)).toEqual(["release:failed"]);
+    expect(filterGenerations(composeArchiveEntries([], [working, failed, newest]), {
       query: "planner",
       status: "working",
       category: "tool",
@@ -83,10 +103,38 @@ describe("filterGenerations", () => {
   });
 
   it("leaves its input unmodified and returns results newest first", () => {
-    const items = [working, newest];
+    const source = entries([working, newest]);
+    const sourceKeys = source.map((entry) => entry.key);
 
-    expect(filterGenerations(items, DEFAULT_GENERATION_FILTERS))
-      .toEqual([newest, working]);
-    expect(items).toEqual([working, newest]);
+    expect(filterGenerations(source, DEFAULT_GENERATION_FILTERS).map((entry) => entry.key))
+      .toEqual(["job:running", "job:queued", "release:newest", "release:working"]);
+    expect(source.map((entry) => entry.key)).toEqual(sourceKeys);
+  });
+
+  it("keeps callers that provide raw release arrays compatible", () => {
+    const releases = [working, newest];
+    const emptyReleases: ReleaseHistoryItem[] = [];
+
+    expect(filterGenerations(releases, DEFAULT_GENERATION_FILTERS)
+      .map((release) => release.releaseId)).toEqual(["newest", "working"]);
+    expect(releases).toEqual([working, newest]);
+    expect(filterGenerations(emptyReleases, DEFAULT_GENERATION_FILTERS)).toEqual([]);
+  });
+
+  it("shows activities only for the working, all-category view", () => {
+    const source = entries([working, failed, newest]);
+
+    expect(filterGenerations(source, {
+      ...DEFAULT_GENERATION_FILTERS,
+      status: "failed",
+    }).every((entry) => entry.kind === "release")).toBe(true);
+    expect(filterGenerations(source, {
+      ...DEFAULT_GENERATION_FILTERS,
+      category: "website",
+    }).some((entry) => entry.kind === "activity")).toBe(false);
+    expect(filterGenerations(source, {
+      ...DEFAULT_GENERATION_FILTERS,
+      query: "queued-only phrase",
+    }).map((entry) => entry.key)).toEqual(["job:queued"]);
   });
 });

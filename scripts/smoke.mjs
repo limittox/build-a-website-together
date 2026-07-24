@@ -321,12 +321,26 @@ try {
   await page.goto(controlUrl, { waitUntil: "domcontentloaded" });
   await page.getByLabel("Describe the next change").fill("paint a browser smoke garden");
   await page.getByRole("button", { name: "Build it" }).click();
-  const uiJob = await waitFor("the browser-submitted job", async () => {
+  const acceptedUiJob = await waitFor("the browser-submitted job to be accepted", async () => {
     const nextState = await json(`${controlUrl}/api/state`);
-    return nextState.jobs.find((job) => job.prompt === "paint a browser smoke garden");
+    return nextState.jobs.find(
+      (job) => job.prompt === "paint a browser smoke garden",
+    );
   });
-  const uiResult = await waitForJob(uiJob.id);
-  assert.equal(uiResult.job.status, "published");
+  const queuedJob = await submit("queue a companion smoke observatory");
+  const liveJobs = await waitFor("the browser-submitted job to build ahead of its companion", async () => {
+    const nextState = await json(`${controlUrl}/api/state`);
+    const uiJob = nextState.jobs.find(
+      (job) => job.id === acceptedUiJob.id,
+    );
+    const companion = nextState.jobs.find(
+      (job) => job.id === queuedJob.job.id,
+    );
+    return uiJob?.status === "running" && companion?.status === "queued"
+      ? { uiJob, companion }
+      : undefined;
+  });
+  const uiJob = liveJobs.uiJob;
   const archiveToggle = page.getByRole("button", { name: /Archive/ });
   await archiveToggle.click();
   const workspace = page.getByRole("dialog", { name: "Explore generations" });
@@ -336,6 +350,38 @@ try {
     true,
     "Opening the archive should focus its heading.",
   );
+  const buildingCard = workspace.locator(
+    `button[data-entry-kind="activity"][data-job-id="${uiJob.id}"]`,
+  );
+  const queuedCard = workspace.locator(
+    `button[data-entry-kind="activity"][data-job-id="${queuedJob.job.id}"]`,
+  );
+  await buildingCard.waitFor();
+  await queuedCard.waitFor();
+  assert.equal(await buildingCard.locator(".generation-badge").textContent(), "Building");
+  assert.equal(await queuedCard.locator(".generation-badge").textContent(), "Queued #1");
+  await buildingCard.click();
+  assert.equal(
+    await workspace.getByText("Building", { exact: true }).count(),
+    1,
+    "Building details should expose the active build status.",
+  );
+  assert.equal(
+    await workspace.getByText("Not published yet", { exact: true }).count(),
+    1,
+    "Building details should explain that the generation is not yet available.",
+  );
+  assert.equal(
+    await workspace.locator(".generation-prompt").textContent(),
+    "paint a browser smoke garden",
+    "Building details should retain the submitted prompt.",
+  );
+  assert.equal(
+    await workspace.getByRole("button", { name: "View generation" }).count(),
+    0,
+    "An unfinished build must not expose a generation preview action.",
+  );
+  await workspace.getByRole("button", { name: "Back to gallery" }).click();
   await workspace.getByRole("button", { name: "Close archive" }).click();
   await workspace.waitFor({ state: "detached" });
   assert.equal(
@@ -352,18 +398,43 @@ try {
     true,
     "Escape should restore the archive toggle focus.",
   );
+  const uiResult = await waitForJob(uiJob.id);
+  const queuedResult = await waitForJob(queuedJob.job.id);
+  assert.equal(uiResult.job.status, "published");
+  assert.equal(queuedResult.job.status, "published");
+  assert.ok(uiResult.job.releaseId);
+  assert.ok(queuedResult.job.releaseId);
   await archiveToggle.click();
   await workspace.waitFor();
   const frame = page.getByTitle("The shared generated website");
+  const expectedNewestLiveFrameUrl = new URL(siteUrl);
+  expectedNewestLiveFrameUrl.searchParams.set("release", queuedResult.job.releaseId);
+  await waitFor("the browser SSE update to show the companion release live", async () =>
+    await frame.getAttribute("src") === expectedNewestLiveFrameUrl.toString());
   const newestLiveFrameUrl = await frame.getAttribute("src");
   assert.ok(newestLiveFrameUrl);
-  const nonCurrentAvailableCard = workspace
-    .locator("button.generation-card")
-    .filter({ hasNotText: /Current|Unavailable/ })
-    .first();
-  const selectedArchiveReleaseId = await nonCurrentAvailableCard.getAttribute("data-release-id");
+  const publishedUiCard = workspace.locator(
+    `button[data-entry-kind="release"][data-job-id="${uiJob.id}"]`,
+  );
+  await publishedUiCard.waitFor();
+  assert.equal(
+    await workspace.locator(
+      `button[data-entry-kind="activity"][data-job-id="${uiJob.id}"]`,
+    ).count(),
+    0,
+    "The activity card should disappear after its release is published.",
+  );
+  const selectedArchiveReleaseId = await publishedUiCard.getAttribute("data-release-id");
   assert.ok(selectedArchiveReleaseId);
-  await nonCurrentAvailableCard.click();
+  await publishedUiCard.click();
+  assert.equal(
+    await workspace
+      .locator(".generation-details-facts")
+      .getByText("Working", { exact: true })
+      .count(),
+    1,
+    "The published replacement should open normal release details.",
+  );
   assert.equal(
     await frame.getAttribute("src"),
     newestLiveFrameUrl,
@@ -440,7 +511,7 @@ try {
   );
   assert.equal(await mobileSubmitButton.isVisible(), true);
   await page.close();
-  console.log("✓ the production React UI explores archive details before viewing and returns live");
+  console.log("✓ the production React UI shows live builds, explores details before viewing, and returns live");
   console.log("\nMVP smoke verification passed.");
 } catch (error) {
   console.error(error);
