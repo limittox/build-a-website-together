@@ -45,7 +45,10 @@ export function GenerationWorkspace(props: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
   const wasOpen = useRef(false);
-  const restoreDetailsFocus = useRef<string | undefined>(undefined);
+  const restoreDetailsFocus = useRef<{
+    jobId: string;
+    index: number;
+  } | undefined>(undefined);
   const detailsSource = useRef<{
     key: string;
     jobId: string;
@@ -68,12 +71,22 @@ export function GenerationWorkspace(props: Props) {
   const selectedJob = selectedJobId
     ? props.jobs.find((job) => job.id === selectedJobId)
     : undefined;
+  const selectedSnapshot = detailsSnapshot.current?.kind === "activity"
+    ? detailsSnapshot.current
+    : undefined;
+  const snapshotMatchesFilters = selectedSnapshot
+    ? filterGenerations([selectedSnapshot], filters).length > 0
+    : false;
+  const sameJobEntryExists = selectedJobId
+    ? entries.some((entry) => entry.jobId === selectedJobId)
+    : false;
   const awaitingRelease = Boolean(
     detailsEntryKey
     && !visibleDetailsItem
-    && detailsSnapshot.current?.kind === "activity"
-    && detailsSnapshot.current.jobId === selectedJobId
-    && selectedJob?.status === "published",
+    && selectedSnapshot?.jobId === selectedJobId
+    && snapshotMatchesFilters
+    && !sameJobEntryExists
+    && (selectedJob?.status === "published" || selectedJob?.status === "published_error"),
   );
   const detailsItem = visibleDetailsItem
     ?? (awaitingRelease ? detailsSnapshot.current : undefined);
@@ -101,12 +114,15 @@ export function GenerationWorkspace(props: Props) {
   }, [detailsItem?.key, props.open]);
 
   useLayoutEffect(() => {
-    const jobId = restoreDetailsFocus.current;
-    if (!props.open || detailsItem || !jobId || !workspace.current) return;
-    const source = Array.from(
+    const restore = restoreDetailsFocus.current;
+    if (!props.open || detailsItem || !restore || !workspace.current) return;
+    const cards = Array.from(
       workspace.current.querySelectorAll<HTMLButtonElement>("button[data-entry-id]"),
-    ).find((button) => button.dataset.jobId === jobId);
-    source?.focus();
+    );
+    const source = cards.find((button) => button.dataset.jobId === restore.jobId);
+    const nearest = cards[restore.index] ?? cards.at(-1);
+    const results = workspace.current.querySelector<HTMLElement>(".generation-results");
+    (source ?? nearest ?? results)?.focus();
     restoreDetailsFocus.current = undefined;
   }, [detailsItem, props.open]);
 
@@ -177,8 +193,12 @@ export function GenerationWorkspace(props: Props) {
 
   const closeDetails = () => {
     if (!detailsItem) return;
-    restoreDetailsFocus.current = detailsItem.jobId;
+    restoreDetailsFocus.current = {
+      jobId: detailsItem.jobId,
+      index: detailsSource.current?.index ?? 0,
+    };
     setDetailsEntryKey(undefined);
+    detailsSource.current = undefined;
     detailsSnapshot.current = undefined;
   };
 

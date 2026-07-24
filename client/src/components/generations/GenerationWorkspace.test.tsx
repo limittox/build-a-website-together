@@ -270,6 +270,167 @@ describe("GenerationWorkspace", () => {
     expect(viewAction).toHaveFocus();
   });
 
+  it("preserves a failed-publication gap, then clears when the failed release is filtered out", async () => {
+    const user = userEvent.setup();
+    const running = job("failed-handoff", "running", { prompt: "Build then fail" });
+    const fallback = item("failed-handoff-fallback", {
+      title: "Working fallback",
+      publishedAt: "2026-07-24T01:04:00.000Z",
+    });
+    const failedRelease = item("failed-handoff-release", {
+      jobId: running.id,
+      title: "Failed handoff release",
+      prompt: running.prompt,
+      status: "published_error",
+      thumbnailState: "failed",
+      publishedAt: "2026-07-24T01:06:00.000Z",
+    });
+    const failedJob = {
+      ...running,
+      status: "published_error" as const,
+      releaseId: failedRelease.releaseId,
+    };
+    const { props, rerender } = renderWorkspace({
+      jobs: [running],
+      items: [fallback],
+    });
+
+    await user.click(screen.getByRole("button", { name: /Build then fail Building/ }));
+    rerender(<GenerationWorkspace {...props} jobs={[failedJob]} items={[fallback]} />);
+
+    expect(screen.getByRole("heading", { name: "Build then fail" })).toBeInTheDocument();
+    expect(screen.getByText("Build status").nextElementSibling).toHaveTextContent("Building");
+
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        jobs={[failedJob]}
+        items={[failedRelease, fallback]}
+      />,
+    );
+
+    expect(screen.queryByRole("heading", { name: "Build then fail" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Working fallback" })).toHaveFocus();
+    await user.click(screen.getByRole("radio", { name: "Failed" }));
+    expect(entryIds()).toEqual(["release:failed-handoff-release"]);
+  });
+
+  it("clears a successful publication gap when status or category filters exclude it", async () => {
+    const user = userEvent.setup();
+    const statusJob = job("status-filter-gap", "running", { prompt: "Status filter gap" });
+    const failedFallback = item("status-failed-fallback", {
+      title: "Failed fallback",
+      status: "published_error",
+      thumbnailState: "failed",
+    });
+    const statusRelease = item("status-filter-release", {
+      jobId: statusJob.id,
+      title: "Status-filtered release",
+      prompt: statusJob.prompt,
+    });
+    const statusPublished = {
+      ...statusJob,
+      status: "published" as const,
+      releaseId: statusRelease.releaseId,
+    };
+    const first = renderWorkspace({
+      jobs: [statusJob],
+      items: [failedFallback],
+    });
+
+    await user.click(screen.getByRole("button", { name: /Status filter gap Building/ }));
+    first.rerender(
+      <GenerationWorkspace
+        {...first.props}
+        jobs={[statusPublished]}
+        items={[failedFallback]}
+      />,
+    );
+    await user.click(screen.getByRole("radio", { name: "Failed" }));
+
+    expect(screen.getByRole("button", { name: /Failed fallback Failed/ })).toHaveFocus();
+    first.rerender(
+      <GenerationWorkspace
+        {...first.props}
+        jobs={[statusPublished]}
+        items={[statusRelease, failedFallback]}
+      />,
+    );
+    expect(screen.queryByRole("heading", { name: "Status-filtered release" }))
+      .not.toBeInTheDocument();
+    expect(entryIds()).toEqual(["release:status-failed-fallback"]);
+    first.unmount();
+
+    const categoryJob = job("category-filter-gap", "running", {
+      prompt: "Category filter gap",
+    });
+    const gameFallback = item("category-game-fallback", {
+      title: "Game fallback",
+      category: "game",
+    });
+    const categoryRelease = item("category-filter-release", {
+      jobId: categoryJob.id,
+      title: "Category-filtered release",
+      prompt: categoryJob.prompt,
+      category: "tool",
+    });
+    const categoryPublished = {
+      ...categoryJob,
+      status: "published" as const,
+      releaseId: categoryRelease.releaseId,
+    };
+    const second = renderWorkspace({
+      jobs: [categoryJob],
+      items: [gameFallback],
+    });
+
+    await user.click(screen.getByRole("button", { name: /Category filter gap Building/ }));
+    second.rerender(
+      <GenerationWorkspace
+        {...second.props}
+        jobs={[categoryPublished]}
+        items={[gameFallback]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Game" }));
+
+    expect(screen.getByRole("button", { name: "Game fallback" })).toHaveFocus();
+    second.rerender(
+      <GenerationWorkspace
+        {...second.props}
+        jobs={[categoryPublished]}
+        items={[categoryRelease, gameFallback]}
+      />,
+    );
+    expect(screen.queryByRole("heading", { name: "Category-filtered release" }))
+      .not.toBeInTheDocument();
+    expect(entryIds()).toEqual(["release:category-game-fallback"]);
+  });
+
+  it("restores nearest-card or results focus when details close during a publication gap", async () => {
+    const user = userEvent.setup();
+    const running = job("gap-close", "running", { prompt: "Close the gap" });
+    const fallback = item("gap-close-fallback", { title: "Gap close fallback" });
+    const published = { ...running, status: "published" as const, releaseId: "pending" };
+    const first = renderWorkspace({ jobs: [running], items: [fallback] });
+
+    await user.click(screen.getByRole("button", { name: /Close the gap Building/ }));
+    first.rerender(
+      <GenerationWorkspace {...first.props} jobs={[published]} items={[fallback]} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    expect(screen.getByRole("button", { name: "Gap close fallback" })).toHaveFocus();
+    first.unmount();
+
+    const second = renderWorkspace({ jobs: [running], items: [] });
+    await user.click(screen.getByRole("button", { name: /Close the gap Building/ }));
+    second.rerender(
+      <GenerationWorkspace {...second.props} jobs={[published]} items={[]} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    expect(screen.getByLabelText("Generation results")).toHaveFocus();
+  });
+
   it("opens details without changing the preview, then views the exact item once", async () => {
     const user = userEvent.setup();
     const { onView } = renderWorkspace();
