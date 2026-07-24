@@ -44,10 +44,13 @@ function history(releaseId = "release-live"): ReleaseHistoryResponse {
       jobId: `job-${releaseId}`,
       releaseId,
       prompt: "Build the current generation",
+      title: "Build the current generation",
+      category: "experiment",
       status: "published",
       publishedAt: "2026-07-22T01:00:00.000Z",
       available: true,
       current: true,
+      thumbnailState: "pending",
     }],
   };
 }

@@ -132,10 +132,15 @@ function historyItem(
     jobId: `job-${releaseId}`,
     releaseId,
     prompt,
+    title: prompt,
+    category: "experiment",
     status: "published",
     publishedAt: "2026-07-22T01:00:00.000Z",
     available: true,
     current: false,
+    thumbnailState: overrides.thumbnailState ?? (overrides.available === false
+      ? "unavailable"
+      : "pending"),
     ...overrides,
   };
 }
@@ -208,13 +213,19 @@ describe("App", () => {
     await screen.findByText("Ready");
     await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
 
-    await user.click(screen.getByRole("button", { name: /History/ }));
-    const historyToggle = screen.getByRole("button", { name: /History/ });
+    const historyToggle = screen.getByRole("button", { name: /Archive/ });
+    await user.click(historyToggle);
     expect(historyToggle).toHaveAttribute("aria-expanded", "true");
     await user.click(screen.getByRole("button", { name: /Old generation/ }));
-    expect(historyToggle).toHaveAttribute("aria-expanded", "false");
 
     const frame = screen.getByTitle("The shared generated website");
+    expect(frame).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-live",
+    );
+    expect(historyToggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "View generation" }));
+    expect(historyToggle).toHaveAttribute("aria-expanded", "false");
     expect(frame).toHaveAttribute(
       "src",
       "https://history.example/archive?source=saved&release=release-old",
@@ -249,14 +260,16 @@ describe("App", () => {
     await screen.findByText("Ready");
     await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
 
-    const historyToggle = screen.getByRole("button", { name: /History/ });
+    const historyToggle = screen.getByRole("button", { name: /Archive/ });
     await user.click(historyToggle);
     await user.click(screen.getByRole("button", { name: /Old generation/ }));
+    await user.click(screen.getByRole("button", { name: "View generation" }));
     const backToLive = screen.getByRole("button", { name: "Back to live" });
     expect(backToLive).toHaveFocus();
 
     await user.click(historyToggle);
     await user.click(screen.getByRole("button", { name: /Current generation/ }));
+    await user.click(screen.getByRole("button", { name: "View generation" }));
     expect(backToLive).toHaveFocus();
     expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
       "src",
@@ -265,6 +278,7 @@ describe("App", () => {
 
     await user.click(historyToggle);
     await user.click(screen.getByRole("button", { name: /Current generation/ }));
+    await user.click(screen.getByRole("button", { name: "View generation" }));
     expect(backToLive).toHaveFocus();
   });
 
@@ -274,19 +288,23 @@ describe("App", () => {
     await connect();
     await screen.findByText("Ready");
     await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
-    await user.click(screen.getByRole("button", { name: /History/ }));
+    await user.click(screen.getByRole("button", { name: /Archive/ }));
     await user.click(screen.getByRole("button", { name: /Old generation/ }));
+    await user.click(screen.getByRole("button", { name: "View generation" }));
 
     currentState = state("release-live-2");
     mocks.getHistory.mockRejectedValueOnce(new Error("history unavailable"));
     await emitStateChanged();
 
-    expect(await screen.findByText("history unavailable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to live" })).toBeInTheDocument();
     expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
       "src",
       "https://history.example/archive?source=saved&release=release-old",
     );
+
+    await user.click(screen.getByRole("button", { name: /Archive/ }));
+    expect(await screen.findByText("history unavailable")).toHaveAttribute("role", "status");
+    await user.click(screen.getByRole("button", { name: "Close archive" }));
 
     await user.click(screen.getByRole("button", { name: "Back to live" }));
     await waitFor(() => expect(screen.getByTitle("The shared generated website"))
@@ -305,12 +323,13 @@ describe("App", () => {
     expect(await screen.findByText("Shared queue temporarily unavailable."))
       .toBeVisible();
     expect(screen.getByText(/queue unavailable.*still submit a prompt/i)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Queue unavailable History" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Queue unavailable Archive" })).toBeEnabled();
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Describe the next change")).toBeEnabled();
     await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
-    await user.click(screen.getByRole("button", { name: /History/ }));
+    await user.click(screen.getByRole("button", { name: /Archive/ }));
     await user.click(screen.getByRole("button", { name: /Old generation/ }));
+    await user.click(screen.getByRole("button", { name: "View generation" }));
 
     expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
       "src",
@@ -411,18 +430,18 @@ describe("App", () => {
     expect(await screen.findByText("Control configuration unavailable."))
       .toBeVisible();
     expect(screen.getByText(/configuration unavailable.*Reload this page/i)).toBeVisible();
-    expect(screen.getByRole("button", { name: /History/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Archive/ })).toBeDisabled();
     expect(screen.queryByLabelText("Describe the next change")).not.toBeInTheDocument();
     expect(screen.getByTitle("The shared generated website")).not.toHaveAttribute("src");
     expect(mocks.getHistory).not.toHaveBeenCalled();
   });
 
-  it("keeps exact accessible spacing between connection state and History", async () => {
+  it("keeps exact accessible spacing between connection state and Archive", async () => {
     render(<App />);
 
-    expect(screen.getByRole("button", { name: "Loading queue History" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Loading queue Archive" })).toBeDisabled();
     await connect();
-    expect(await screen.findByRole("button", { name: "Ready History" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Ready Archive" })).toBeEnabled();
   });
 
   it("shows visible loading state and never reports Ready before queue state succeeds", async () => {
@@ -435,16 +454,16 @@ describe("App", () => {
 
     expect(screen.getByText("Loading control configuration…")).toBeVisible();
     expect(screen.getByText("Loading the shared queue…")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Loading queue History" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Loading queue Archive" })).toBeDisabled();
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
 
     await settle(configRequest, config());
     expect(await screen.findByLabelText("Describe the next change")).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Loading queue History" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Loading queue Archive" })).toBeEnabled();
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
 
     await settle(stateRequest, state());
-    expect(await screen.findByRole("button", { name: "Ready History" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Ready Archive" })).toBeEnabled();
     expect(screen.queryByText("Loading the shared queue…")).not.toBeInTheDocument();
   });
 
@@ -454,40 +473,60 @@ describe("App", () => {
     render(<App />);
     await connect();
 
-    expect(await screen.findByText("history unavailable")).toBeInTheDocument();
     expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
       "src",
       "https://site.example/live?theme=dark&release=release-live",
     );
     expect(screen.getByLabelText("Describe the next change")).toBeEnabled();
 
-    await user.click(screen.getByRole("button", { name: "Ready History" }));
-    expect(screen.getByText("history unavailable")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ready Archive" }));
+    expect(await screen.findByText("history unavailable")).toHaveAttribute("role", "status");
   });
 
-  it("restores the header toggle on both Close and Escape before hiding history", async () => {
+  it("restores the header toggle on both Close and Escape before hiding the archive", async () => {
     const user = userEvent.setup();
     render(<App />);
     await connect();
-    const toggle = await screen.findByRole("button", { name: "Ready History" });
+    const toggle = await screen.findByRole("button", { name: "Ready Archive" });
 
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    const close = screen.getByRole("button", { name: "Close history" });
-    expect(close).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-controls", "generation-archive");
+    expect(screen.getByRole("heading", { name: "Explore generations" })).toHaveFocus();
+    const close = screen.getByRole("button", { name: "Close archive" });
 
     await user.click(close);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveFocus();
-    expect(document.querySelector(".history-panel")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByRole("dialog", { name: "Explore generations" })).not.toBeInTheDocument();
 
     await user.click(toggle);
-    expect(close).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Explore generations" })).toHaveFocus();
 
     await user.keyboard("{Escape}");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveFocus();
-    expect(document.querySelector(".history-panel")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByRole("dialog", { name: "Explore generations" })).not.toBeInTheDocument();
+  });
+
+  it("makes the underlying frame and controls inert while the archive is open", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await connect();
+    const toggle = await screen.findByRole("button", { name: "Ready Archive" });
+    const composer = screen.getByLabelText("Describe the next change");
+    const frame = screen.getByTitle("The shared generated website");
+
+    await user.click(toggle);
+
+    expect(document.querySelector(".control-interface")).toHaveAttribute("inert");
+    expect(document.querySelector(".control-interface")).toHaveAttribute("aria-hidden", "true");
+    expect(frame).toHaveAttribute("inert");
+    expect(document.querySelector(".generation-archive-backdrop")).toHaveAttribute("aria-hidden", "true");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(composer);
+    expect(composer).not.toHaveFocus();
   });
 
   it("coalesces overlapping state refreshes into exactly one trailing reconciliation", async () => {

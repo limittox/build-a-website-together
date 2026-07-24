@@ -11,6 +11,7 @@ const managedVariables = [
   "BUILD_HOST_RUNTIME_DIR",
   "HISTORY_SITE_URL",
   "HISTORY_DOMAIN",
+  "MAX_PROMPT_LENGTH",
 ] as const;
 const originalEnvironment = new Map<string, string | undefined>();
 
@@ -36,6 +37,14 @@ afterEach(() => {
 });
 
 describe("server port configuration", () => {
+  it("caps the configurable prompt limit at the durable manifest boundary", () => {
+    process.env.MAX_PROMPT_LENGTH = "9000";
+    expect(loadConfig().maxPromptLength).toBe(8_000);
+
+    process.env.MAX_PROMPT_LENGTH = "7999";
+    expect(loadConfig().maxPromptLength).toBe(7_999);
+  });
+
   it.each([
     [undefined, 3_000, 4_173],
     ["", 3_000, 4_173],

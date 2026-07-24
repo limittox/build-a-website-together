@@ -2,6 +2,7 @@ import path from "node:path";
 import process from "node:process";
 import dotenv from "dotenv";
 import { parsePort } from "./shared/port.js";
+import { MAX_DURABLE_PROMPT_CODE_POINTS } from "./shared/contracts.js";
 
 dotenv.config({ quiet: true });
 
@@ -122,7 +123,10 @@ export function loadConfig(): AppConfig {
     ...(key ? { openRouterApiKey: key } : {}),
     openRouterModel: process.env.OPENROUTER_MODEL?.trim() || "openai/gpt-5.2",
     mockAgent: booleanValue("MOCK_AGENT", false),
-    maxPromptLength: positiveInteger("MAX_PROMPT_LENGTH", 8_000),
+    maxPromptLength: Math.min(
+      positiveInteger("MAX_PROMPT_LENGTH", MAX_DURABLE_PROMPT_CODE_POINTS),
+      MAX_DURABLE_PROMPT_CODE_POINTS,
+    ),
     rateLimitMax: positiveInteger("RATE_LIMIT_MAX", 3),
     rateLimitWindowMs: positiveInteger("RATE_LIMIT_WINDOW_MS", 60_000),
     agentMaxTurns: positiveInteger("AGENT_MAX_TURNS", 24),

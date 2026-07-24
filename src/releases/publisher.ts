@@ -7,6 +7,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import process from "node:process";
 import path from "node:path";
 import type { BuildResult, PublishResult } from "../types.js";
 import {
@@ -14,6 +15,8 @@ import {
   ReleaseCatalog,
 } from "./release-catalog.js";
 import type { RuntimePaths } from "../runtime/paths.js";
+import type { GenerationCategory } from "../shared/contracts.js";
+import { ReleaseArchiveStore } from "./release-archive-store.js";
 
 function escapeHtml(value: string): string {
   return value
@@ -67,21 +70,30 @@ export class Publisher {
   readonly #paths: RuntimePaths;
   readonly #catalog: ReleaseCatalog;
   readonly #retention: ReleaseRetentionLimits;
+  readonly #archive: ReleaseArchiveStore;
 
   constructor(
     paths: RuntimePaths,
     catalog: ReleaseCatalog,
     retention: ReleaseRetentionLimits,
+    archive: ReleaseArchiveStore,
   ) {
     this.#paths = paths;
     this.#catalog = catalog;
     this.#retention = retention;
+    this.#archive = archive;
   }
 
   async publish(
     jobId: string,
     workspace: string,
     buildResult: BuildResult,
+    metadata: {
+      prompt: string;
+      title: string;
+      category: GenerationCategory;
+      publishedAt: string;
+    },
   ): Promise<PublishResult> {
     await this.#promoteSource(workspace);
 
@@ -99,7 +111,17 @@ export class Publisher {
       );
     }
 
-    const temporaryPointer = `${this.#paths.currentReleaseFile}.tmp`;
+    await this.#archive.prepareForPublication(releaseId);
+    await this.#archive.writeInitial(releaseId, {
+      jobId,
+      prompt: metadata.prompt,
+      title: metadata.title,
+      category: metadata.category,
+      status: buildResult.ok ? "published" : "published_error",
+      publishedAt: metadata.publishedAt,
+    });
+
+    const temporaryPointer = `${this.#paths.currentReleaseFile}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(
       temporaryPointer,
       `${JSON.stringify({ releaseId }, null, 2)}\n`,

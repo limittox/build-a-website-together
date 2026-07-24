@@ -1,4 +1,5 @@
 import type { Agent, AgentContext, AgentResult } from "../types.js";
+import { normalizeGenerationMetadata } from "../releases/generation-metadata.js";
 import { WorkspaceTools } from "./tools.js";
 
 export class MockAgent implements Agent {
@@ -17,6 +18,10 @@ export class MockAgent implements Agent {
       return {
         summary: "Wrote an intentionally invalid frontend for failure-path verification.",
         model: "mock/local",
+        metadata: normalizeGenerationMetadata(prompt, {
+          title: prompt,
+          category: prompt.toLowerCase().includes("game") ? "game" : "website",
+        }),
       };
     }
 
@@ -50,6 +55,10 @@ document.querySelector("#app").innerHTML = \`
     return {
       summary: "Published the prompt as a polished offline demonstration page.",
       model: "mock/local",
+      metadata: normalizeGenerationMetadata(prompt, {
+        title: prompt,
+        category: prompt.toLowerCase().includes("game") ? "game" : "website",
+      }),
     };
   }
 }

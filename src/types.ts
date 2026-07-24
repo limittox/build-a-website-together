@@ -1,4 +1,4 @@
-import type { PublicJob } from "./shared/contracts.js";
+import type { GenerationMetadata, PublicJob } from "./shared/contracts.js";
 
 export type {
   JobStatus,
@@ -35,6 +35,7 @@ export interface AgentContext {
 export interface AgentResult {
   summary: string;
   model: string;
+  metadata: GenerationMetadata;
 }
 
 export interface Agent {

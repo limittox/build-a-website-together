@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -81,6 +81,14 @@ describe("PromptComposer", () => {
     expect(input).toHaveValue("");
     expect(onAccepted).toHaveBeenCalledOnce();
     expect(screen.getByRole("status")).toHaveTextContent("Your build is next");
+  });
+
+  it("caps drafts by Unicode code points instead of UTF-16 code units", () => {
+    const { input } = renderComposer({ maxPromptLength: 3 });
+
+    fireEvent.change(input, { target: { value: "🙂🙂🙂🙂" } });
+
+    expect(input).toHaveValue("🙂🙂🙂");
   });
 
   it("reports a later queue position", async () => {
