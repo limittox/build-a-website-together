@@ -3,6 +3,7 @@ import { GenerationThumbnail } from "./GenerationThumbnail";
 
 interface Props {
   item: ReleaseHistoryItem;
+  entryKey?: string;
   selected: boolean;
   onSelect: (item: ReleaseHistoryItem) => void;
   onFocus: () => void;
@@ -19,7 +20,7 @@ function statusLabel(item: ReleaseHistoryItem): "Current" | "Failed" | "Unavaila
   return undefined;
 }
 
-export function GenerationCard({ item, selected, onSelect, onFocus }: Props) {
+export function GenerationCard({ item, entryKey, selected, onSelect, onFocus }: Props) {
   const status = statusLabel(item);
   const accessibleName = status ? `${item.title} ${status}` : item.title;
 
@@ -28,6 +29,9 @@ export function GenerationCard({ item, selected, onSelect, onFocus }: Props) {
       type="button"
       className={`generation-card${selected ? " is-selected" : ""}`}
       data-release-id={item.releaseId}
+      data-entry-id={entryKey ?? `release:${item.releaseId}`}
+      data-entry-kind="release"
+      data-job-id={item.jobId}
       aria-pressed={selected}
       aria-label={accessibleName}
       onClick={() => onSelect(item)}

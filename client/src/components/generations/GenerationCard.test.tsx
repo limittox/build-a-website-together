@@ -83,6 +83,25 @@ describe("GenerationCard", () => {
       .toBeInTheDocument();
   });
 
+  it("exposes stable release identity without changing preview semantics", () => {
+    const release = item("identity");
+    const { container } = render(
+      <GenerationCard
+        item={release}
+        entryKey="release:archive-identity"
+        selected={false}
+        onSelect={vi.fn()}
+        onFocus={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Capturing preview")).toBeInTheDocument();
+    expect(container.querySelector(".generation-card")).toHaveAttribute("data-release-id", "identity");
+    expect(container.querySelector(".generation-card")).toHaveAttribute("data-entry-id", "release:archive-identity");
+    expect(container.querySelector(".generation-card")).toHaveAttribute("data-entry-kind", "release");
+    expect(container.querySelector(".generation-card")).toHaveAttribute("data-job-id", "job-identity");
+  });
+
   it("renders a textual Viewing marker for a pinned generation", () => {
     render(
       <GenerationCard
