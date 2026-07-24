@@ -321,11 +321,17 @@ try {
   await page.goto(controlUrl, { waitUntil: "domcontentloaded" });
   await page.getByLabel("Describe the next change").fill("paint a browser smoke garden");
   await page.getByRole("button", { name: "Build it" }).click();
+  const acceptedUiJob = await waitFor("the browser-submitted job to be accepted", async () => {
+    const nextState = await json(`${controlUrl}/api/state`);
+    return nextState.jobs.find(
+      (job) => job.prompt === "paint a browser smoke garden",
+    );
+  });
   const queuedJob = await submit("queue a companion smoke observatory");
   const liveJobs = await waitFor("the browser-submitted job to build ahead of its companion", async () => {
     const nextState = await json(`${controlUrl}/api/state`);
     const uiJob = nextState.jobs.find(
-      (job) => job.prompt === "paint a browser smoke garden",
+      (job) => job.id === acceptedUiJob.id,
     );
     const companion = nextState.jobs.find(
       (job) => job.id === queuedJob.job.id,

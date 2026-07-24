@@ -77,16 +77,23 @@ export function GenerationWorkspace(props: Props) {
   const snapshotMatchesFilters = selectedSnapshot
     ? filterGenerations([selectedSnapshot], filters).length > 0
     : false;
-  const sameJobEntryExists = selectedJobId
-    ? entries.some((entry) => entry.jobId === selectedJobId)
+  const matchingReleaseExists = selectedJobId
+    ? entries.some((entry) =>
+        entry.kind === "release" && entry.jobId === selectedJobId)
     : false;
+  const terminalJobHasRelease = Boolean(
+    (selectedJob?.status === "published" || selectedJob?.status === "published_error")
+    && selectedJob.releaseId?.trim(),
+  );
   const awaitingRelease = Boolean(
     detailsEntryKey
     && !visibleDetailsItem
     && selectedSnapshot?.jobId === selectedJobId
     && snapshotMatchesFilters
-    && !sameJobEntryExists
-    && (selectedJob?.status === "published" || selectedJob?.status === "published_error"),
+    && terminalJobHasRelease
+    && !matchingReleaseExists
+    && props.loading
+    && props.error === undefined,
   );
   const detailsItem = visibleDetailsItem
     ?? (awaitingRelease ? detailsSnapshot.current : undefined);

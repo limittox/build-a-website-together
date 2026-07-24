@@ -586,6 +586,52 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: "Back to live" })).not.toBeInTheDocument();
   });
 
+  it("reveals a history refresh error and recovers focus after a state-first publication", async () => {
+    const user = userEvent.setup();
+    const running = publicJob("failed-history-refresh", "running", {
+      prompt: "Build before history fails",
+    });
+    currentState = state("release-live", 1, [running]);
+    render(<App />);
+    await connect();
+    await screen.findByRole("button", { name: /Building.*Archive/ });
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
+
+    await user.click(screen.getByRole("button", { name: /Archive/ }));
+    await user.click(
+      screen.getByRole("button", { name: /Build before history fails Building/ }),
+    );
+
+    const stateRefresh = deferred<ControlStateResponse>();
+    const historyRefresh = deferred<ReleaseHistoryResponse>();
+    mocks.getState.mockReturnValueOnce(stateRefresh.promise);
+    mocks.getHistory.mockReturnValueOnce(historyRefresh.promise);
+    const publishedState = state("release-live", 1, [{
+      ...running,
+      status: "published",
+      releaseId: "release-history-refresh-failed",
+    }]);
+
+    await emitStateChanged();
+    await settle(stateRefresh, publishedState);
+
+    expect(screen.getByRole("heading", { name: "Build before history fails" }))
+      .toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View generation" })).not.toBeInTheDocument();
+
+    await act(async () => {
+      historyRefresh.reject(new Error("history unavailable after publication"));
+      await historyRefresh.promise.catch(() => undefined);
+    });
+
+    expect(await screen.findByText("history unavailable after publication"))
+      .toHaveAttribute("role", "status");
+    expect(screen.queryByRole("heading", { name: "Build before history fails" }))
+      .not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Current generation Current" }))
+      .toHaveFocus();
+  });
+
   it("makes the underlying frame and controls inert while the archive is open", async () => {
     const user = userEvent.setup();
     render(<App />);

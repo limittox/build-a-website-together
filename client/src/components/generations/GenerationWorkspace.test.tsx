@@ -213,6 +213,7 @@ describe("GenerationWorkspace", () => {
         {...props}
         jobs={[publishedJob]}
         items={[]}
+        loading
       />,
     );
 
@@ -226,6 +227,7 @@ describe("GenerationWorkspace", () => {
         {...props}
         jobs={[publishedJob]}
         items={[release]}
+        loading={false}
       />,
     );
 
@@ -270,7 +272,7 @@ describe("GenerationWorkspace", () => {
     expect(viewAction).toHaveFocus();
   });
 
-  it("preserves a failed-publication gap, then clears when the failed release is filtered out", async () => {
+  it("preserves a failed-publication gap with a release ID, then clears when the failed release is filtered out", async () => {
     const user = userEvent.setup();
     const running = job("failed-handoff", "running", { prompt: "Build then fail" });
     const fallback = item("failed-handoff-fallback", {
@@ -296,7 +298,14 @@ describe("GenerationWorkspace", () => {
     });
 
     await user.click(screen.getByRole("button", { name: /Build then fail Building/ }));
-    rerender(<GenerationWorkspace {...props} jobs={[failedJob]} items={[fallback]} />);
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        jobs={[failedJob]}
+        items={[fallback]}
+        loading
+      />,
+    );
 
     expect(screen.getByRole("heading", { name: "Build then fail" })).toBeInTheDocument();
     expect(screen.getByText("Build status").nextElementSibling).toHaveTextContent("Building");
@@ -306,6 +315,7 @@ describe("GenerationWorkspace", () => {
         {...props}
         jobs={[failedJob]}
         items={[failedRelease, fallback]}
+        loading={false}
       />,
     );
 
@@ -313,6 +323,78 @@ describe("GenerationWorkspace", () => {
     expect(screen.getByRole("button", { name: "Working fallback" })).toHaveFocus();
     await user.click(screen.getByRole("radio", { name: "Failed" }));
     expect(entryIds()).toEqual(["release:failed-handoff-release"]);
+  });
+
+  it("recovers immediately when a failed publication has no release ID", async () => {
+    const user = userEvent.setup();
+    const running = job("failed-no-release", "running", {
+      prompt: "Fail without a release",
+    });
+    const fallback = item("failed-no-release-fallback", {
+      title: "Failure fallback",
+    });
+    const { props, rerender } = renderWorkspace({
+      jobs: [running],
+      items: [fallback],
+    });
+
+    await user.click(screen.getByRole("button", { name: /Fail without a release Building/ }));
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        jobs={[{ ...running, status: "published_error" }]}
+        items={[fallback]}
+        loading
+      />,
+    );
+
+    expect(screen.queryByRole("heading", { name: "Fail without a release" }))
+      .not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Failure fallback" })).toHaveFocus();
+  });
+
+  it("recovers when history finishes without the promised release", async () => {
+    const user = userEvent.setup();
+    const running = job("missing-release", "running", {
+      prompt: "Publish a missing release",
+    });
+    const fallback = item("missing-release-fallback", {
+      title: "Missing release fallback",
+    });
+    const published = {
+      ...running,
+      status: "published" as const,
+      releaseId: "missing-from-history",
+    };
+    const { props, rerender } = renderWorkspace({
+      jobs: [running],
+      items: [fallback],
+    });
+
+    await user.click(screen.getByRole("button", { name: /Publish a missing release Building/ }));
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        jobs={[published]}
+        items={[fallback]}
+        loading
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Publish a missing release" }))
+      .toBeInTheDocument();
+
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        jobs={[published]}
+        items={[fallback]}
+        loading={false}
+      />,
+    );
+
+    expect(screen.queryByRole("heading", { name: "Publish a missing release" }))
+      .not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Missing release fallback" })).toHaveFocus();
   });
 
   it("clears a successful publication gap when status or category filters exclude it", async () => {
@@ -344,6 +426,7 @@ describe("GenerationWorkspace", () => {
         {...first.props}
         jobs={[statusPublished]}
         items={[failedFallback]}
+        loading
       />,
     );
     await user.click(screen.getByRole("radio", { name: "Failed" }));
@@ -390,6 +473,7 @@ describe("GenerationWorkspace", () => {
         {...second.props}
         jobs={[categoryPublished]}
         items={[gameFallback]}
+        loading
       />,
     );
     await user.click(screen.getByRole("button", { name: "Game" }));
@@ -416,7 +500,12 @@ describe("GenerationWorkspace", () => {
 
     await user.click(screen.getByRole("button", { name: /Close the gap Building/ }));
     first.rerender(
-      <GenerationWorkspace {...first.props} jobs={[published]} items={[fallback]} />,
+      <GenerationWorkspace
+        {...first.props}
+        jobs={[published]}
+        items={[fallback]}
+        loading
+      />,
     );
     await user.click(screen.getByRole("button", { name: "Back to gallery" }));
     expect(screen.getByRole("button", { name: "Gap close fallback" })).toHaveFocus();
@@ -425,7 +514,12 @@ describe("GenerationWorkspace", () => {
     const second = renderWorkspace({ jobs: [running], items: [] });
     await user.click(screen.getByRole("button", { name: /Close the gap Building/ }));
     second.rerender(
-      <GenerationWorkspace {...second.props} jobs={[published]} items={[]} />,
+      <GenerationWorkspace
+        {...second.props}
+        jobs={[published]}
+        items={[]}
+        loading
+      />,
     );
     await user.click(screen.getByRole("button", { name: "Back to gallery" }));
     expect(screen.getByLabelText("Generation results")).toHaveFocus();
