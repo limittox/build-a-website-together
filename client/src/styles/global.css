@@ -308,12 +308,26 @@ label.generation-filter { display: inline-flex; align-items: center; gap: .35rem
 .generation-thumbnail { display: grid; place-items: center; aspect-ratio: 16 / 10; overflow: hidden; border-radius: .7rem; background: linear-gradient(145deg, #222b26, #121513); color: var(--muted); font: .7rem / 1.4 "DM Mono", monospace; text-transform: uppercase; }
 .generation-thumbnail img { width: 100%; height: 100%; object-fit: cover; }
 .generation-thumbnail.is-large { width: 100%; }
+.generation-activity-thumbnail { position: relative; isolation: isolate; }
+.generation-activity-thumbnail::before {
+  position: absolute;
+  inset: -35%;
+  z-index: -1;
+  content: "";
+  background: conic-gradient(from 90deg, transparent, rgba(216, 255, 113, .28), transparent 45%);
+  animation: generation-activity-pulse 2.4s linear infinite;
+}
 .generation-card-copy { display: grid; gap: .45rem; }
 .generation-card-title { margin: 0; font-size: 1rem; }
 .generation-card-meta, .generation-badges { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; color: var(--muted); font: .65rem / 1.3 "DM Mono", monospace; text-transform: uppercase; }
 .generation-badge { border: 1px solid currentColor; border-radius: 999px; padding: .2rem .45rem; }
+.generation-badge[data-kind="building"] { color: var(--acid); }
+.generation-badge[data-kind="queued"] { color: #e5a97c; }
 .generation-badge[data-kind="failed"] { color: #ff7b73; }
 .generation-badge[data-kind="current"] { color: var(--acid); }
+@keyframes generation-activity-pulse {
+  to { transform: rotate(1turn); }
+}
 .generation-details { overflow: auto; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(18rem, .75fr); gap: clamp(1rem, 3vw, 2.5rem); padding: clamp(1rem, 2.5vw, 2rem); }
 .generation-details-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; }
 .generation-details-copy h2, .generation-details-copy h3, .generation-details-copy p { margin: 0; }
@@ -362,6 +376,7 @@ label.generation-filter { display: inline-flex; align-items: center; gap: .35rem
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .generation-workspace, .generation-card { transition: none !important; }
+  .generation-activity-thumbnail::before { animation: none !important; }
 }
 
 .control-error {

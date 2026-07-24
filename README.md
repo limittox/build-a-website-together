@@ -80,6 +80,10 @@ Interrupted `running` jobs return to the queue when the server restarts.
 
 The Archive workspace presents searchable screenshot cards instead of prompt rows. Each published generation receives an AI-provided title and one fixed category: `game`, `tool`, `art`, `website`, or `experiment`. Use the **Working** and **Failed** filters, category filters, and title-or-prompt search to locate a release.
 
+The archive also shows the running build and FIFO queued prompts immediately.
+These temporary cards expose live status and prompt details, then become normal
+screenshot cards after publication.
+
 Opening a card shows its details without changing the iframe. Choose **View generation** explicitly to preview that retained release on the archive origin; **Back to live** returns the iframe and prompt composer to the newest live release. Older retained releases without an archive manifest use a safe legacy title/category fallback so they remain discoverable.
 
 Production includes the project-pinned Playwright Chromium. Screenshot capture runs asynchronously with single concurrency, so publication never waits for a preview. If Chromium is unavailable, releases, the queue, and the archive remain available with placeholder cards instead of screenshots.
