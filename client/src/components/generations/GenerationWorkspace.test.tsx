@@ -193,7 +193,7 @@ describe("GenerationWorkspace", () => {
     expect(screen.getByRole("button", { name: /Build live details Building/ })).toHaveFocus();
   });
 
-  it("keeps details open when a running job becomes its matching release", async () => {
+  it("keeps selected activity details open when state publishes before history responds", async () => {
     const user = userEvent.setup();
     const running = job("transition", "running", { prompt: "Build the transition" });
     const release = item("transition-release", {
@@ -207,10 +207,24 @@ describe("GenerationWorkspace", () => {
     await user.click(screen.getByRole("button", { name: /Build the transition Building/ }));
     expect(screen.getByText("Building")).toBeInTheDocument();
 
+    const publishedJob = { ...running, status: "published" as const, releaseId: release.releaseId };
     rerender(
       <GenerationWorkspace
         {...props}
-        jobs={[{ ...running, status: "published", releaseId: release.releaseId }]}
+        jobs={[publishedJob]}
+        items={[]}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Build the transition" })).toBeInTheDocument();
+    expect(screen.getByText("Building")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Generation results")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View generation" })).not.toBeInTheDocument();
+
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        jobs={[publishedJob]}
         items={[release]}
       />,
     );
@@ -223,6 +237,37 @@ describe("GenerationWorkspace", () => {
     await user.click(screen.getByRole("button", { name: "Back to gallery" }));
     expect(entryIds()).toEqual(["release:transition-release"]);
     expect(screen.getByRole("button", { name: "Published transition" })).toHaveFocus();
+  });
+
+  it("binds selected activity details when history responds before state publishes", async () => {
+    const user = userEvent.setup();
+    const running = job("history-first", "running", { prompt: "Build history first" });
+    const release = item("history-first-release", {
+      jobId: running.id,
+      title: "History-first release",
+      prompt: running.prompt,
+      publishedAt: "2026-07-24T01:06:00.000Z",
+    });
+    const { props, rerender } = renderWorkspace({ jobs: [running], items: [] });
+
+    await user.click(screen.getByRole("button", { name: /Build history first Building/ }));
+    rerender(<GenerationWorkspace {...props} jobs={[running]} items={[release]} />);
+
+    expect(screen.getByRole("heading", { name: "History-first release" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View generation" })).toBeInTheDocument();
+
+    const viewAction = screen.getByRole("button", { name: "View generation" });
+    viewAction.focus();
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        jobs={[{ ...running, status: "published", releaseId: release.releaseId }]}
+        items={[release]}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "History-first release" })).toBeInTheDocument();
+    expect(viewAction).toHaveFocus();
   });
 
   it("opens details without changing the preview, then views the exact item once", async () => {

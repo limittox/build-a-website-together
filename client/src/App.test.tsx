@@ -525,7 +525,7 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "Explore generations" })).not.toBeInTheDocument();
   });
 
-  it("replaces a live build card with its release after an SSE refresh without selecting preview", async () => {
+  it("keeps selected live details through a state-first SSE refresh and binds the release", async () => {
     const user = userEvent.setup();
     const running = publicJob("live-build", "running", { prompt: "Building prompt" });
     const queued = publicJob("queued-build", "queued", {
@@ -541,6 +541,8 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: /Archive/ }));
     expect(screen.getByRole("button", { name: /Building prompt Building/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Queued prompt Queued #1/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Building prompt Building/ }));
+    expect(screen.getByRole("heading", { name: "Building prompt" })).toHaveFocus();
 
     const stateRefresh = deferred<ControlStateResponse>();
     const historyRefresh = deferred<ReleaseHistoryResponse>();
@@ -562,9 +564,18 @@ describe("App", () => {
 
     await emitStateChanged();
     await settle(stateRefresh, nextState);
+
+    expect(screen.getByRole("heading", { name: "Building prompt" })).toBeInTheDocument();
+    expect(screen.getByText("Build status").nextElementSibling).toHaveTextContent("Building");
+    expect(screen.queryByRole("button", { name: "View generation" })).not.toBeInTheDocument();
+
     await settle(historyRefresh, nextHistory);
 
     expect(screen.queryByRole("button", { name: /Building/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Published title" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View generation" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
     expect(screen.getByRole("button", { name: /Published title/ }))
       .toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: /Queued prompt Queued #1/ })).toBeInTheDocument();

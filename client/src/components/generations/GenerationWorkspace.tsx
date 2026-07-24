@@ -3,7 +3,10 @@ import type {
   PublicJob,
   ReleaseHistoryItem,
 } from "../../../../src/shared/contracts";
-import { composeArchiveEntries } from "./archive-entries";
+import {
+  composeArchiveEntries,
+  type ArchiveEntry,
+} from "./archive-entries";
 import {
   DEFAULT_GENERATION_FILTERS,
   filterGenerations,
@@ -48,6 +51,7 @@ export function GenerationWorkspace(props: Props) {
     jobId: string;
     index: number;
   } | undefined>(undefined);
+  const detailsSnapshot = useRef<ArchiveEntry | undefined>(undefined);
   const focusInsideWorkspace = useRef(false);
   const entries = useMemo(
     () => composeArchiveEntries(props.jobs, props.items),
@@ -57,17 +61,35 @@ export function GenerationWorkspace(props: Props) {
     () => filterGenerations(entries, filters),
     [entries, filters],
   );
-  const detailsItem = detailsEntryKey
+  const visibleDetailsItem = detailsEntryKey
     ? visibleItems.find((entry) => entry.key === detailsEntryKey)
     : undefined;
+  const selectedJobId = detailsSource.current?.jobId;
+  const selectedJob = selectedJobId
+    ? props.jobs.find((job) => job.id === selectedJobId)
+    : undefined;
+  const awaitingRelease = Boolean(
+    detailsEntryKey
+    && !visibleDetailsItem
+    && detailsSnapshot.current?.kind === "activity"
+    && detailsSnapshot.current.jobId === selectedJobId
+    && selectedJob?.status === "published",
+  );
+  const detailsItem = visibleDetailsItem
+    ?? (awaitingRelease ? detailsSnapshot.current : undefined);
 
   useEffect(() => {
     if (!props.open) {
       setDetailsEntryKey(undefined);
       restoreDetailsFocus.current = undefined;
       detailsSource.current = undefined;
+      detailsSnapshot.current = undefined;
     }
   }, [props.open]);
+
+  useEffect(() => {
+    if (visibleDetailsItem) detailsSnapshot.current = visibleDetailsItem;
+  }, [visibleDetailsItem]);
 
   useEffect(() => {
     if (props.open && !wasOpen.current) heading.current?.focus();
@@ -89,18 +111,21 @@ export function GenerationWorkspace(props: Props) {
   }, [detailsItem, props.open]);
 
   useLayoutEffect(() => {
-    if (!props.open || !detailsEntryKey || detailsItem || !workspace.current) return;
+    if (!props.open || !detailsEntryKey || visibleDetailsItem || !workspace.current) return;
     const source = detailsSource.current;
     const replacement = source
       ? visibleItems.find((entry) => entry.jobId === source.jobId)
       : undefined;
     if (replacement) {
+      detailsSnapshot.current = replacement;
       setDetailsEntryKey(replacement.key);
       return;
     }
+    if (awaitingRelease) return;
 
     setDetailsEntryKey(undefined);
     detailsSource.current = undefined;
+    detailsSnapshot.current = undefined;
     if (!focusInsideWorkspace.current) return;
 
     const cards = Array.from(
@@ -109,7 +134,7 @@ export function GenerationWorkspace(props: Props) {
     const target = cards[source?.index ?? 0] ?? cards.at(-1);
     const results = workspace.current.querySelector<HTMLElement>(".generation-results");
     (target ?? results)?.focus();
-  }, [detailsEntryKey, detailsItem, props.open, visibleItems]);
+  }, [awaitingRelease, detailsEntryKey, props.open, visibleDetailsItem, visibleItems]);
 
   useLayoutEffect(() => {
     if (!props.open) return;
@@ -154,6 +179,7 @@ export function GenerationWorkspace(props: Props) {
     if (!detailsItem) return;
     restoreDetailsFocus.current = detailsItem.jobId;
     setDetailsEntryKey(undefined);
+    detailsSnapshot.current = undefined;
   };
 
   return (
@@ -217,6 +243,7 @@ export function GenerationWorkspace(props: Props) {
               jobId: entry.jobId,
               index: visibleItems.findIndex((visible) => visible.key === entry.key),
             };
+            detailsSnapshot.current = entry;
             setDetailsEntryKey(entry.key);
           }}
           {...(props.previewReleaseId ? { selectedReleaseId: props.previewReleaseId } : {})}
