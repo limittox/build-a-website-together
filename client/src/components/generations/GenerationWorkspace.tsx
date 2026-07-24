@@ -1,15 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReleaseHistoryItem } from "../../../../src/shared/contracts";
+import type {
+  PublicJob,
+  ReleaseHistoryItem,
+} from "../../../../src/shared/contracts";
+import { composeArchiveEntries } from "./archive-entries";
 import {
   DEFAULT_GENERATION_FILTERS,
   filterGenerations,
 } from "./filter-generations";
+import { GenerationActivityDetails } from "./GenerationActivityDetails";
 import { GenerationDetails } from "./GenerationDetails";
 import { GenerationGrid } from "./GenerationGrid";
 import { GenerationToolbar } from "./GenerationToolbar";
 
 interface Props {
   open: boolean;
+  jobs: PublicJob[];
   items: ReleaseHistoryItem[];
   loading: boolean;
   error?: string;
@@ -31,28 +37,33 @@ function focusableElements(container: HTMLElement): HTMLElement[] {
 
 export function GenerationWorkspace(props: Props) {
   const [filters, setFilters] = useState(DEFAULT_GENERATION_FILTERS);
-  const [detailsReleaseId, setDetailsReleaseId] = useState<string>();
+  const [detailsEntryKey, setDetailsEntryKey] = useState<string>();
   const workspace = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
   const wasOpen = useRef(false);
   const restoreDetailsFocus = useRef<string | undefined>(undefined);
   const detailsSource = useRef<{
-    releaseId: string;
+    key: string;
+    jobId: string;
     index: number;
   } | undefined>(undefined);
   const focusInsideWorkspace = useRef(false);
-  const visibleItems = useMemo(
-    () => filterGenerations(props.items, filters),
-    [filters, props.items],
+  const entries = useMemo(
+    () => composeArchiveEntries(props.jobs, props.items),
+    [props.items, props.jobs],
   );
-  const detailsItem = detailsReleaseId
-    ? visibleItems.find((item) => item.releaseId === detailsReleaseId)
+  const visibleItems = useMemo(
+    () => filterGenerations(entries, filters),
+    [entries, filters],
+  );
+  const detailsItem = detailsEntryKey
+    ? visibleItems.find((entry) => entry.key === detailsEntryKey)
     : undefined;
 
   useEffect(() => {
     if (!props.open) {
-      setDetailsReleaseId(undefined);
+      setDetailsEntryKey(undefined);
       restoreDetailsFocus.current = undefined;
       detailsSource.current = undefined;
     }
@@ -65,32 +76,40 @@ export function GenerationWorkspace(props: Props) {
 
   useEffect(() => {
     if (props.open && detailsItem) detailsHeading.current?.focus();
-  }, [detailsItem?.releaseId, props.open]);
+  }, [detailsItem?.key, props.open]);
 
   useLayoutEffect(() => {
-    const releaseId = restoreDetailsFocus.current;
-    if (!props.open || detailsItem || !releaseId || !workspace.current) return;
+    const jobId = restoreDetailsFocus.current;
+    if (!props.open || detailsItem || !jobId || !workspace.current) return;
     const source = Array.from(
-      workspace.current.querySelectorAll<HTMLButtonElement>("button[data-release-id]"),
-    ).find((button) => button.dataset.releaseId === releaseId);
+      workspace.current.querySelectorAll<HTMLButtonElement>("button[data-entry-id]"),
+    ).find((button) => button.dataset.jobId === jobId);
     source?.focus();
     restoreDetailsFocus.current = undefined;
   }, [detailsItem, props.open]);
 
   useLayoutEffect(() => {
-    if (!props.open || !detailsReleaseId || detailsItem || !workspace.current) return;
+    if (!props.open || !detailsEntryKey || detailsItem || !workspace.current) return;
     const source = detailsSource.current;
-    setDetailsReleaseId(undefined);
+    const replacement = source
+      ? visibleItems.find((entry) => entry.jobId === source.jobId)
+      : undefined;
+    if (replacement) {
+      setDetailsEntryKey(replacement.key);
+      return;
+    }
+
+    setDetailsEntryKey(undefined);
     detailsSource.current = undefined;
     if (!focusInsideWorkspace.current) return;
 
     const cards = Array.from(
-      workspace.current.querySelectorAll<HTMLButtonElement>("button[data-release-id]"),
+      workspace.current.querySelectorAll<HTMLButtonElement>("button[data-entry-id]"),
     );
     const target = cards[source?.index ?? 0] ?? cards.at(-1);
     const results = workspace.current.querySelector<HTMLElement>(".generation-results");
     (target ?? results)?.focus();
-  }, [detailsItem, detailsReleaseId, props.open, visibleItems]);
+  }, [detailsEntryKey, detailsItem, props.open, visibleItems]);
 
   useLayoutEffect(() => {
     if (!props.open) return;
@@ -131,6 +150,12 @@ export function GenerationWorkspace(props: Props) {
 
   if (!props.open) return null;
 
+  const closeDetails = () => {
+    if (!detailsItem) return;
+    restoreDetailsFocus.current = detailsItem.jobId;
+    setDetailsEntryKey(undefined);
+  };
+
   return (
     <section
       ref={workspace}
@@ -167,28 +192,32 @@ export function GenerationWorkspace(props: Props) {
         </button>
       </header>
       <GenerationToolbar filters={filters} onChange={setFilters} />
-      {detailsItem ? (
-        <GenerationDetails
-          item={detailsItem}
+      {detailsItem?.kind === "activity" ? (
+        <GenerationActivityDetails
+          entry={detailsItem}
           headingRef={detailsHeading}
-          onClose={() => {
-            restoreDetailsFocus.current = detailsItem.releaseId;
-            setDetailsReleaseId(undefined);
-          }}
+          onClose={closeDetails}
+        />
+      ) : detailsItem?.kind === "release" ? (
+        <GenerationDetails
+          item={detailsItem.release}
+          headingRef={detailsHeading}
+          onClose={closeDetails}
           onView={props.onView}
         />
       ) : (
         <GenerationGrid
           items={visibleItems}
-          allItemsCount={props.items.length}
+          allItemsCount={entries.length}
           status={filters.status}
           loading={props.loading}
-          onSelect={(item) => {
+          onSelect={(entry) => {
             detailsSource.current = {
-              releaseId: item.releaseId,
-              index: visibleItems.findIndex((visible) => visible.releaseId === item.releaseId),
+              key: entry.key,
+              jobId: entry.jobId,
+              index: visibleItems.findIndex((visible) => visible.key === entry.key),
             };
-            setDetailsReleaseId(item.releaseId);
+            setDetailsEntryKey(entry.key);
           }}
           {...(props.previewReleaseId ? { selectedReleaseId: props.previewReleaseId } : {})}
           {...(props.error !== undefined ? { error: props.error } : {})}

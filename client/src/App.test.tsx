@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ControlConfigResponse,
   ControlStateResponse,
+  PublicJob,
   ReleaseHistoryItem,
   ReleaseHistoryResponse,
 } from "../../src/shared/contracts";
@@ -114,12 +115,27 @@ function releaseRevision(releaseId: string): number {
 function state(
   currentReleaseId = "release-live",
   currentReleaseRevision = releaseRevision(currentReleaseId),
+  jobs: PublicJob[] = [],
 ): ControlStateResponse {
   return {
     version: 1,
     currentReleaseId,
     currentReleaseRevision,
-    jobs: [],
+    jobs,
+  };
+}
+
+function publicJob(
+  id: string,
+  status: PublicJob["status"],
+  overrides: Partial<PublicJob> = {},
+): PublicJob {
+  return {
+    id,
+    prompt: `Prompt for ${id}`,
+    status,
+    createdAt: "2026-07-24T01:00:00.000Z",
+    ...overrides,
   };
 }
 
@@ -507,6 +523,56 @@ describe("App", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveFocus();
     expect(screen.queryByRole("dialog", { name: "Explore generations" })).not.toBeInTheDocument();
+  });
+
+  it("replaces a live build card with its release after an SSE refresh without selecting preview", async () => {
+    const user = userEvent.setup();
+    const running = publicJob("live-build", "running", { prompt: "Building prompt" });
+    const queued = publicJob("queued-build", "queued", {
+      prompt: "Queued prompt",
+      createdAt: "2026-07-24T01:01:00.000Z",
+    });
+    currentState = state("release-live", 1, [running, queued]);
+    render(<App />);
+    await connect();
+    await screen.findByRole("button", { name: /Building.*Archive/ });
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledOnce());
+
+    await user.click(screen.getByRole("button", { name: /Archive/ }));
+    expect(screen.getByRole("button", { name: /Building prompt Building/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Queued prompt Queued #1/ })).toBeInTheDocument();
+
+    const stateRefresh = deferred<ControlStateResponse>();
+    const historyRefresh = deferred<ReleaseHistoryResponse>();
+    mocks.getState.mockReturnValueOnce(stateRefresh.promise);
+    mocks.getHistory.mockReturnValueOnce(historyRefresh.promise);
+    const published = historyItem("release-live-build", "Published title", {
+      jobId: running.id,
+      title: "Published title",
+      publishedAt: "2026-07-24T01:02:00.000Z",
+    });
+    const nextState = state("release-live", 1, [
+      { ...running, status: "published", releaseId: published.releaseId },
+      queued,
+    ]);
+    const nextHistory = {
+      ...currentHistory,
+      items: [published, ...currentHistory.items],
+    };
+
+    await emitStateChanged();
+    await settle(stateRefresh, nextState);
+    await settle(historyRefresh, nextHistory);
+
+    expect(screen.queryByRole("button", { name: /Building/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Published title/ }))
+      .toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: /Queued prompt Queued #1/ })).toBeInTheDocument();
+    expect(screen.getByTitle("The shared generated website")).toHaveAttribute(
+      "src",
+      "https://site.example/live?theme=dark&release=release-live",
+    );
+    expect(screen.queryByRole("button", { name: "Back to live" })).not.toBeInTheDocument();
   });
 
   it("makes the underlying frame and controls inert while the archive is open", async () => {

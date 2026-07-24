@@ -1,16 +1,17 @@
 import { useLayoutEffect, useRef } from "react";
-import type { ReleaseHistoryItem } from "../../../../src/shared/contracts";
+import type { ArchiveEntry } from "./archive-entries";
 import type { GenerationStatusFilter } from "./filter-generations";
+import { GenerationActivityCard } from "./GenerationActivityCard";
 import { GenerationCard } from "./GenerationCard";
 
 interface Props {
-  items: ReleaseHistoryItem[];
+  items: ArchiveEntry[];
   allItemsCount: number;
   status: GenerationStatusFilter;
   selectedReleaseId?: string;
   loading: boolean;
   error?: string;
-  onSelect: (item: ReleaseHistoryItem) => void;
+  onSelect: (item: ArchiveEntry) => void;
 }
 
 function emptyMessage({ loading, allItemsCount, status }: Pick<Props, "loading" | "allItemsCount" | "status">): string {
@@ -30,7 +31,7 @@ export function GenerationGrid({
   onSelect,
 }: Props) {
   const results = useRef<HTMLDivElement>(null);
-  const focusedCard = useRef<{ releaseId: string; index: number } | undefined>(undefined);
+  const focusedCard = useRef<{ key: string; index: number } | undefined>(undefined);
 
   useLayoutEffect(() => {
     const previous = focusedCard.current;
@@ -38,9 +39,9 @@ export function GenerationGrid({
     if (!previous || !container) return;
 
     const cards = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("button[data-release-id]"),
+      container.querySelectorAll<HTMLButtonElement>("button[data-entry-id]"),
     );
-    const same = cards.find((card) => card.dataset.releaseId === previous.releaseId);
+    const same = cards.find((card) => card.dataset.entryId === previous.key);
     const activeElement = document.activeElement;
     if (
       (activeElement === document.body && same)
@@ -76,14 +77,24 @@ export function GenerationGrid({
         <div
           className="generation-grid"
         >
-          {items.map((item, index) => (
-            <GenerationCard
-              key={item.releaseId}
-              item={item}
-              selected={selectedReleaseId === item.releaseId}
+          {items.map((entry, index) => entry.kind === "activity" ? (
+            <GenerationActivityCard
+              key={entry.key}
+              entry={entry}
               onSelect={onSelect}
               onFocus={() => {
-                focusedCard.current = { releaseId: item.releaseId, index };
+                focusedCard.current = { key: entry.key, index };
+              }}
+            />
+          ) : (
+            <GenerationCard
+              key={entry.key}
+              entryKey={entry.key}
+              item={entry.release}
+              selected={selectedReleaseId === entry.release.releaseId}
+              onSelect={() => onSelect(entry)}
+              onFocus={() => {
+                focusedCard.current = { key: entry.key, index };
               }}
             />
           ))}

@@ -2,8 +2,25 @@ import { type ComponentProps } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ReleaseHistoryItem } from "../../../../src/shared/contracts";
+import type {
+  PublicJob,
+  ReleaseHistoryItem,
+} from "../../../../src/shared/contracts";
 import { GenerationWorkspace } from "./GenerationWorkspace";
+
+function job(
+  id: string,
+  status: PublicJob["status"],
+  overrides: Partial<PublicJob> = {},
+): PublicJob {
+  return {
+    id,
+    prompt: `Prompt for ${id}`,
+    status,
+    createdAt: "2026-07-24T01:05:00.000Z",
+    ...overrides,
+  };
+}
 
 function item(
   releaseId: string,
@@ -54,6 +71,7 @@ function renderWorkspace(
   const onView = vi.fn();
   const props: ComponentProps<typeof GenerationWorkspace> = {
     open: true,
+    jobs: [],
     items: [oldest, failed, newest, unavailable],
     loading: false,
     onClose,
@@ -64,11 +82,10 @@ function renderWorkspace(
   return { ...view, onClose, onView, props };
 }
 
-function releaseIds(): string[] {
-  const grid = document.querySelector(".generation-grid");
-  if (!grid) return [];
-  return Array.from(grid.querySelectorAll("[data-release-id]"))
-    .map((element) => element.getAttribute("data-release-id") ?? "");
+function entryIds(): string[] {
+  return Array.from(
+    document.querySelectorAll(".generation-grid [data-entry-id]"),
+  ).map((element) => element.getAttribute("data-entry-id") ?? "");
 }
 
 describe("GenerationWorkspace", () => {
@@ -76,8 +93,31 @@ describe("GenerationWorkspace", () => {
     renderWorkspace();
 
     expect(screen.getByRole("radio", { name: "Working" })).toBeChecked();
-    expect(releaseIds()).toEqual(["newest", "oldest", "unavailable"]);
+    expect(entryIds()).toEqual(["release:newest", "release:oldest", "release:unavailable"]);
     expect(screen.getByText("3 results")).toBeInTheDocument();
+  });
+
+  it("presents the running job and FIFO queued jobs before releases", () => {
+    renderWorkspace({
+      jobs: [
+        job("queued-later", "queued", { createdAt: "2026-07-24T01:03:00.000Z" }),
+        job("running", "running", { createdAt: "2026-07-24T01:04:00.000Z" }),
+        job("queued-earlier", "queued", { createdAt: "2026-07-24T01:02:00.000Z" }),
+      ],
+    });
+
+    expect(entryIds()).toEqual([
+      "job:running",
+      "job:queued-earlier",
+      "job:queued-later",
+      "release:newest",
+      "release:oldest",
+      "release:unavailable",
+    ]);
+    expect(screen.getByText("Building")).toBeInTheDocument();
+    expect(screen.getByText("Queued #1")).toBeInTheDocument();
+    expect(screen.getByText("Queued #2")).toBeInTheDocument();
+    expect(screen.getByText("6 results")).toBeInTheDocument();
   });
 
   it("filters failed generations and supports every category control", async () => {
@@ -93,12 +133,12 @@ describe("GenerationWorkspace", () => {
     });
 
     await user.click(screen.getByRole("radio", { name: "Failed" }));
-    expect(releaseIds()).toEqual(["failed"]);
+    expect(entryIds()).toEqual(["release:failed"]);
 
     await user.click(screen.getByRole("radio", { name: "Working" }));
     for (const category of ["Game", "Tool", "Art", "Website", "Experiment"]) {
       await user.click(screen.getByRole("button", { name: category }));
-      expect(releaseIds()).toEqual([`category-${category.toLocaleLowerCase()}`]);
+      expect(entryIds()).toEqual([`release:category-${category.toLocaleLowerCase()}`]);
     }
   });
 
@@ -108,11 +148,81 @@ describe("GenerationWorkspace", () => {
     const search = screen.getByRole("searchbox", { name: "Search generations" });
 
     await user.type(search, "newest");
-    expect(releaseIds()).toEqual(["newest"]);
+    expect(entryIds()).toEqual(["release:newest"]);
 
     await user.clear(search);
     await user.type(search, "nowhere in its title");
-    expect(releaseIds()).toEqual(["oldest"]);
+    expect(entryIds()).toEqual(["release:oldest"]);
+  });
+
+  it("searches activity prompts and excludes activities from Failed and category filters", async () => {
+    const user = userEvent.setup();
+    renderWorkspace({
+      jobs: [
+        job("live-search", "running", {
+          prompt: "Build a uniquely searchable live dashboard",
+        }),
+      ],
+    });
+    const search = screen.getByRole("searchbox", { name: "Search generations" });
+
+    await user.type(search, "uniquely searchable");
+    expect(entryIds()).toEqual(["job:live-search"]);
+
+    await user.click(screen.getByRole("radio", { name: "Failed" }));
+    expect(entryIds()).toEqual([]);
+
+    await user.click(screen.getByRole("radio", { name: "Working" }));
+    await user.click(screen.getByRole("button", { name: "Game" }));
+    expect(entryIds()).toEqual([]);
+  });
+
+  it("shows activity details without a View action and restores its card focus", async () => {
+    const user = userEvent.setup();
+    renderWorkspace({
+      jobs: [job("live-details", "running", { prompt: "Build live details" })],
+    });
+
+    const activityCard = screen.getByRole("button", { name: /Build live details Building/ });
+    await user.click(activityCard);
+    expect(screen.getByRole("heading", { name: "Build live details" })).toHaveFocus();
+    expect(screen.getByText("Not published yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View generation" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    expect(screen.getByRole("button", { name: /Build live details Building/ })).toHaveFocus();
+  });
+
+  it("keeps details open when a running job becomes its matching release", async () => {
+    const user = userEvent.setup();
+    const running = job("transition", "running", { prompt: "Build the transition" });
+    const release = item("transition-release", {
+      jobId: running.id,
+      title: "Published transition",
+      prompt: running.prompt,
+      publishedAt: "2026-07-24T01:06:00.000Z",
+    });
+    const { props, rerender } = renderWorkspace({ jobs: [running], items: [] });
+
+    await user.click(screen.getByRole("button", { name: /Build the transition Building/ }));
+    expect(screen.getByText("Building")).toBeInTheDocument();
+
+    rerender(
+      <GenerationWorkspace
+        {...props}
+        jobs={[{ ...running, status: "published", releaseId: release.releaseId }]}
+        items={[release]}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Published transition" })).toBeInTheDocument();
+    expect(screen.getByText("Build status").nextElementSibling).toHaveTextContent("Working");
+    expect(screen.getByRole("button", { name: "View generation" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Generation results")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    expect(entryIds()).toEqual(["release:transition-release"]);
+    expect(screen.getByRole("button", { name: "Published transition" })).toHaveFocus();
   });
 
   it("opens details without changing the preview, then views the exact item once", async () => {
@@ -165,7 +275,7 @@ describe("GenerationWorkspace", () => {
     expect(onClose).toHaveBeenCalledWith("escape");
     onClose.mockClear();
 
-    const cards = document.querySelectorAll<HTMLButtonElement>(".generation-grid [data-release-id]");
+    const cards = document.querySelectorAll<HTMLButtonElement>(".generation-grid [data-entry-id]");
     cards[cards.length - 1]?.focus();
     const tabEvent = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Tab" });
     cards[cards.length - 1]!.dispatchEvent(tabEvent);
@@ -210,6 +320,22 @@ describe("GenerationWorkspace", () => {
     rerender(<GenerationWorkspace {...props} items={[before, after]} />);
 
     expect(screen.getByRole("button", { name: "Generation after" })).toHaveFocus();
+  });
+
+  it("recovers the nearest card when queued details disappear without a release", async () => {
+    const user = userEvent.setup();
+    const first = job("queue-first", "queued", { createdAt: "2026-07-24T01:01:00.000Z" });
+    const selected = job("queue-selected", "queued", { createdAt: "2026-07-24T01:02:00.000Z" });
+    const last = job("queue-last", "queued", { createdAt: "2026-07-24T01:03:00.000Z" });
+    const { props, rerender } = renderWorkspace({
+      jobs: [first, selected, last],
+      items: [],
+    });
+
+    await user.click(screen.getByRole("button", { name: /Prompt for queue-selected Queued #2/ }));
+    rerender(<GenerationWorkspace {...props} jobs={[first, last]} items={[]} />);
+
+    expect(screen.getByRole("button", { name: /Prompt for queue-last Queued #2/ })).toHaveFocus();
   });
 
   it("focuses the results empty state when selected details or the focused last card disappear", async () => {
@@ -306,10 +432,42 @@ describe("GenerationWorkspace", () => {
     expect(view).toHaveFocus();
   });
 
+  it("does not steal focus when queue refreshes clone activity state", async () => {
+    const user = userEvent.setup();
+    const running = job("clone-running", "running", { prompt: "Clone-safe activity" });
+    const queued = job("clone-queued", "queued");
+    const { props, rerender } = renderWorkspace({
+      jobs: [running, queued],
+      items: [newest],
+    });
+    const cloneJobs = () => [running, queued].map((entry) => ({ ...entry }));
+
+    const search = screen.getByRole("searchbox", { name: "Search generations" });
+    search.focus();
+    rerender(<GenerationWorkspace {...props} jobs={cloneJobs()} items={[newest]} />);
+    expect(search).toHaveFocus();
+
+    const working = screen.getByRole("radio", { name: "Working" });
+    working.focus();
+    rerender(<GenerationWorkspace {...props} jobs={cloneJobs()} items={[newest]} />);
+    expect(working).toHaveFocus();
+
+    const card = screen.getByRole("button", { name: /Clone-safe activity Building/ });
+    card.focus();
+    rerender(<GenerationWorkspace {...props} jobs={cloneJobs()} items={[newest]} />);
+    expect(screen.getByRole("button", { name: /Clone-safe activity Building/ })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: /Clone-safe activity Building/ }));
+    const back = screen.getByRole("button", { name: "Back to gallery" });
+    back.focus();
+    rerender(<GenerationWorkspace {...props} jobs={cloneJobs()} items={[newest]} />);
+    expect(back).toHaveFocus();
+  });
+
   it("keeps stale cards visible and announces a refresh error", () => {
     renderWorkspace({ error: "The archive refresh failed." });
 
-    expect(releaseIds()).toEqual(["newest", "oldest", "unavailable"]);
+    expect(entryIds()).toEqual(["release:newest", "release:oldest", "release:unavailable"]);
     expect(screen.getByText("The archive refresh failed.")).toHaveAttribute("role", "status");
   });
 

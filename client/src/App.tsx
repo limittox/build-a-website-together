@@ -214,6 +214,7 @@ export function App() {
         {historyOpen ? <div className="generation-archive-backdrop" aria-hidden="true" /> : null}
         <GenerationWorkspace
           open={historyOpen}
+          jobs={jobs}
           items={history.data?.items ?? []}
           loading={history.loading}
           onClose={closeHistory}
