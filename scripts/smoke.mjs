@@ -529,7 +529,8 @@ try {
   await archiveToggle.click();
   await mobileWorkspace.waitFor();
   await mobileWorkspace.getByLabel("Search generations").fill("");
-  await mobileWorkspace.getByLabel("All").check();
+  await mobileWorkspace.getByLabel("Working").check();
+  await mobileWorkspace.getByRole("button", { name: "All" }).click();
   const mobileCard = mobileWorkspace.locator(
     `button[data-entry-kind="release"][data-release-id="${repairResult.job.releaseId}"]`,
   );
