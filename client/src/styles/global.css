@@ -293,6 +293,34 @@ kbd { min-width: 1.15rem; padding: .1rem .25rem; border: 1px solid rgba(255, 255
 .generation-workspace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: clamp(1rem, 2.5vw, 2rem); border-bottom: 1px solid var(--line); }
 .generation-workspace-header h2 { margin: 0; font-size: clamp(1.4rem, 3vw, 2.1rem); letter-spacing: -.04em; }
 .generation-workspace-header p:last-child { margin: .5rem 0 0; color: var(--muted); font-size: .78rem; }
+.generation-workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .6rem;
+}
+
+.generation-back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 2rem;
+  border: 1px solid rgba(216, 255, 113, .45);
+  border-radius: 999px;
+  padding: .45rem .75rem;
+  color: var(--acid);
+  background: rgba(216, 255, 113, .08);
+  font-size: .72rem;
+  font-weight: 700;
+}
+
+.generation-back-button:hover,
+.generation-back-button:focus-visible {
+  border-color: var(--acid);
+  background: rgba(216, 255, 113, .15);
+}
+
 .generation-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .8rem; padding: 1rem clamp(1rem, 2.5vw, 2rem); border-bottom: 1px solid var(--line); }
 .generation-search { flex: 1 1 18rem; display: grid; gap: .35rem; color: var(--muted); font-size: .72rem; }
 .generation-search input { width: 100%; min-height: 2.7rem; border: 1px solid var(--line); border-radius: .75rem; background: #171b19; color: #f6f8f5; padding: .65rem .8rem; }
@@ -367,6 +395,9 @@ label.generation-filter { display: inline-flex; align-items: center; gap: .35rem
   .composer-meta { margin-top: .5rem; }
   .shortcut { display: none; }
   .generation-workspace { inset: .4rem; border-radius: 1rem; }
+  .generation-workspace-header { align-items: center; }
+  .generation-workspace-actions { flex: 0 0 auto; }
+  .generation-back-button { min-height: 2.25rem; }
   .generation-details { grid-template-columns: 1fr; }
   .generation-grid { grid-template-columns: 1fr; }
   .generation-toolbar { align-items: stretch; }

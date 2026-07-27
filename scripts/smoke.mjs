@@ -381,7 +381,29 @@ try {
     0,
     "An unfinished build must not expose a generation preview action.",
   );
-  await workspace.getByRole("button", { name: "Back to gallery" }).click();
+  const allGenerationsButton = workspace.getByRole("button", { name: "All generations" });
+  assert.equal(
+    await allGenerationsButton.count(),
+    1,
+    "Details should expose one persistent All generations action.",
+  );
+  assert.equal(
+    await allGenerationsButton.isVisible(),
+    true,
+    "The All generations action should be visible in the archive header.",
+  );
+  assert.equal(
+    await workspace.getByRole("button", { name: "Back to gallery" }).count(),
+    0,
+    "Details should not render the former buried return action.",
+  );
+  await allGenerationsButton.click();
+  await workspace.waitFor();
+  assert.equal(
+    await buildingCard.evaluate((button) => button === document.activeElement),
+    true,
+    "Returning to the grid should restore the source generation card focus.",
+  );
   await workspace.getByRole("button", { name: "Close archive" }).click();
   await workspace.waitFor({ state: "detached" });
   assert.equal(
@@ -503,6 +525,28 @@ try {
   await workspace.getByRole("button", { name: "Close archive" }).click();
   await workspace.waitFor({ state: "detached" });
   await page.setViewportSize({ width: 390, height: 844 });
+  const mobileWorkspace = page.getByRole("dialog", { name: "Explore generations" });
+  await archiveToggle.click();
+  await mobileWorkspace.waitFor();
+  await mobileWorkspace.getByLabel("Search generations").fill("");
+  await mobileWorkspace.getByLabel("All").check();
+  const mobileCard = mobileWorkspace.locator(
+    `button[data-entry-kind="release"][data-release-id="${repairResult.job.releaseId}"]`,
+  );
+  assert.equal(await mobileCard.count(), 1);
+  await mobileCard.click();
+  const mobileAllGenerations = mobileWorkspace.getByRole("button", {
+    name: "All generations",
+  });
+  assert.equal(
+    await mobileAllGenerations.isVisible(),
+    true,
+    "The All generations action should remain visible at 390px.",
+  );
+  await mobileAllGenerations.click();
+  assert.equal(await mobileCard.isVisible(), true);
+  await mobileWorkspace.getByRole("button", { name: "Close archive" }).click();
+  await mobileWorkspace.waitFor({ state: "detached" });
   const mobileSubmitButton = page.getByRole("button", { name: "Build it", exact: true });
   assert.equal(
     await mobileSubmitButton.count(),
