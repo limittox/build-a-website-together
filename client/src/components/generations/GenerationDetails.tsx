@@ -5,7 +5,6 @@ import { GenerationThumbnail } from "./GenerationThumbnail";
 interface Props {
   item: ReleaseHistoryItem;
   headingRef: RefObject<HTMLHeadingElement | null>;
-  onClose: () => void;
   onView: (item: ReleaseHistoryItem) => void;
 }
 
@@ -13,12 +12,11 @@ function categoryLabel(category: ReleaseHistoryItem["category"]): string {
   return category.charAt(0).toUpperCase() + category.slice(1);
 }
 
-export function GenerationDetails({ item, headingRef, onClose, onView }: Props) {
+export function GenerationDetails({ item, headingRef, onView }: Props) {
   return (
     <section className="generation-details" aria-labelledby="generation-details-heading">
       <GenerationThumbnail item={item} large />
       <div className="generation-details-copy">
-        <button type="button" onClick={onClose}>Back to gallery</button>
         <h2 id="generation-details-heading" ref={headingRef} tabIndex={-1}>{item.title}</h2>
         <p>{categoryLabel(item.category)}</p>
         <dl className="generation-details-facts">

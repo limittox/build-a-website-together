@@ -235,27 +235,38 @@ export function GenerationWorkspace(props: Props) {
           </h2>
           <p>{visibleItems.length} {visibleItems.length === 1 ? "result" : "results"}</p>
         </div>
-        <button
-          className="close-button"
-          type="button"
-          aria-label="Close archive"
-          onClick={() => props.onClose("button")}
-        >
-          ×
-        </button>
+        <div className="generation-workspace-actions">
+          {detailsItem ? (
+            <button
+              className="generation-back-button"
+              type="button"
+              aria-label="All generations"
+              onClick={closeDetails}
+            >
+              <span aria-hidden="true">←</span>
+              All generations
+            </button>
+          ) : null}
+          <button
+            className="close-button"
+            type="button"
+            aria-label="Close archive"
+            onClick={() => props.onClose("button")}
+          >
+            ×
+          </button>
+        </div>
       </header>
       <GenerationToolbar filters={filters} onChange={setFilters} />
       {detailsItem?.kind === "activity" ? (
         <GenerationActivityDetails
           entry={detailsItem}
           headingRef={detailsHeading}
-          onClose={closeDetails}
         />
       ) : detailsItem?.kind === "release" ? (
         <GenerationDetails
           item={detailsItem.release}
           headingRef={detailsHeading}
-          onClose={closeDetails}
           onView={props.onView}
         />
       ) : (

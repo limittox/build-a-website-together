@@ -5,13 +5,11 @@ import { GenerationActivityThumbnail } from "./GenerationActivityThumbnail";
 export interface ActivityDetailsProps {
   entry: ActivityArchiveEntry;
   headingRef: RefObject<HTMLHeadingElement | null>;
-  onClose: () => void;
 }
 
 export function GenerationActivityDetails({
   entry,
   headingRef,
-  onClose,
 }: ActivityDetailsProps) {
   const title = archiveEntryTitle(entry);
   const status = entry.phase === "building" ? "Building" : "Queued";
@@ -20,7 +18,6 @@ export function GenerationActivityDetails({
     <section className="generation-details" aria-labelledby="generation-details-heading">
       <GenerationActivityThumbnail phase={entry.phase} large />
       <div className="generation-details-copy">
-        <button type="button" onClick={onClose}>Back to gallery</button>
         <h2 id="generation-details-heading" ref={headingRef} tabIndex={-1}>{title}</h2>
         <p>Waiting for publication</p>
         <dl className="generation-details-facts">

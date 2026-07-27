@@ -575,7 +575,8 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "Published title" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "View generation" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    await user.click(screen.getByRole("button", { name: "All generations" }));
+    expect(screen.getByRole("dialog", { name: "Explore generations" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Published title/ }))
       .toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: /Queued prompt Queued #1/ })).toBeInTheDocument();

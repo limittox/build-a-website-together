@@ -188,9 +188,14 @@ describe("GenerationWorkspace", () => {
     expect(screen.getByRole("heading", { name: "Build live details" })).toHaveFocus();
     expect(screen.getByText("Not published yet")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "View generation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Explore generations" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "All generations" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to gallery" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    await user.click(screen.getByRole("button", { name: "All generations" }));
+    expect(screen.getByRole("dialog", { name: "Explore generations" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Build live details Building/ })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "All generations" })).not.toBeInTheDocument();
   });
 
   it("keeps selected activity details open when state publishes before history responds", async () => {
@@ -236,7 +241,7 @@ describe("GenerationWorkspace", () => {
     expect(screen.getByRole("button", { name: "View generation" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Generation results")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    await user.click(screen.getByRole("button", { name: "All generations" }));
     expect(entryIds()).toEqual(["release:transition-release"]);
     expect(screen.getByRole("button", { name: "Published transition" })).toHaveFocus();
   });
@@ -507,7 +512,7 @@ describe("GenerationWorkspace", () => {
         loading
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    await user.click(screen.getByRole("button", { name: "All generations" }));
     expect(screen.getByRole("button", { name: "Gap close fallback" })).toHaveFocus();
     first.unmount();
 
@@ -521,7 +526,7 @@ describe("GenerationWorkspace", () => {
         loading
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    await user.click(screen.getByRole("button", { name: "All generations" }));
     expect(screen.getByLabelText("Generation results")).toHaveFocus();
   });
 
@@ -535,6 +540,29 @@ describe("GenerationWorkspace", () => {
 
     await user.click(screen.getByRole("button", { name: "View generation" }));
     expect(onView).toHaveBeenCalledExactlyOnceWith(oldest);
+  });
+
+  it("uses one header action to return published details to the unchanged filtered grid", async () => {
+    const user = userEvent.setup();
+    const { onView } = renderWorkspace();
+    const search = screen.getByRole("searchbox", { name: "Search generations" });
+
+    expect(screen.queryByRole("button", { name: "All generations" })).not.toBeInTheDocument();
+    await user.type(search, "oldest");
+    expect(entryIds()).toEqual(["release:oldest"]);
+
+    const card = screen.getByRole("button", { name: "Oldest working" });
+    await user.click(card);
+
+    expect(screen.getAllByRole("button", { name: "All generations" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Back to gallery" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "All generations" }));
+
+    expect(screen.getByRole("dialog", { name: "Explore generations" })).toBeInTheDocument();
+    expect(entryIds()).toEqual(["release:oldest"]);
+    expect(screen.getByRole("button", { name: "Oldest working" })).toHaveFocus();
+    expect(onView).not.toHaveBeenCalled();
   });
 
   it("omits View for unavailable generation details", async () => {
@@ -586,7 +614,7 @@ describe("GenerationWorkspace", () => {
 
     await user.click(screen.getByRole("button", { name: "Oldest working" }));
     expect(screen.getByRole("heading", { name: "Oldest working" })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
+    await user.click(screen.getByRole("button", { name: "All generations" }));
     expect(screen.getByRole("button", { name: "Oldest working" })).toHaveFocus();
 
     await user.keyboard("{Escape}");
@@ -710,7 +738,7 @@ describe("GenerationWorkspace", () => {
     const user = userEvent.setup();
     const { props, rerender } = renderWorkspace();
     await user.click(screen.getByRole("button", { name: "Oldest working" }));
-    const back = screen.getByRole("button", { name: "Back to gallery" });
+    const back = screen.getByRole("button", { name: "All generations" });
     back.focus();
 
     rerender(
@@ -758,7 +786,7 @@ describe("GenerationWorkspace", () => {
     expect(screen.getByRole("button", { name: /Clone-safe activity Building/ })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: /Clone-safe activity Building/ }));
-    const back = screen.getByRole("button", { name: "Back to gallery" });
+    const back = screen.getByRole("button", { name: "All generations" });
     back.focus();
     rerender(<GenerationWorkspace {...props} jobs={cloneJobs()} items={[newest]} />);
     expect(back).toHaveFocus();

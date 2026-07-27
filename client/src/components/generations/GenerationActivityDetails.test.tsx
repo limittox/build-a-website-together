@@ -1,7 +1,6 @@
 import { createRef } from "react";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { PublicJob } from "../../../../src/shared/contracts";
 import type { ActivityArchiveEntry } from "./archive-entries";
 import { GenerationActivityDetails } from "./GenerationActivityDetails";
@@ -28,15 +27,12 @@ function entry(
 }
 
 function renderDetails(entryToRender: ActivityArchiveEntry) {
-  const onClose = vi.fn();
   render(
     <GenerationActivityDetails
       entry={entryToRender}
       headingRef={createRef<HTMLHeadingElement>()}
-      onClose={onClose}
     />,
   );
-  return { onClose };
 }
 
 function submittedTime(createdAt: string): string {
@@ -70,13 +66,11 @@ describe("GenerationActivityDetails", () => {
     expect(screen.getByText(submittedTime(queued.job.createdAt))).toBeInTheDocument();
   });
 
-  it("does not offer a View action and returns to the gallery", async () => {
-    const user = userEvent.setup();
-    const { onClose } = renderDetails(entry("building"));
+  it("does not own preview or gallery navigation actions", () => {
+    renderDetails(entry("building"));
 
     expect(screen.queryByRole("button", { name: "View generation" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to gallery" }));
-
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Back to gallery" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "All generations" })).not.toBeInTheDocument();
   });
 });

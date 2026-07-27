@@ -22,18 +22,16 @@ function item(overrides: Partial<ReleaseHistoryItem> = {}): ReleaseHistoryItem {
 }
 
 function renderDetails(itemToRender = item()) {
-  const onClose = vi.fn();
   const onView = vi.fn();
   const headingRef = createRef<HTMLHeadingElement>();
   render(
     <GenerationDetails
       item={itemToRender}
       headingRef={headingRef}
-      onClose={onClose}
       onView={onView}
     />,
   );
-  return { onClose, onView, headingRef };
+  return { onView, headingRef };
 }
 
 describe("GenerationDetails", () => {
@@ -44,6 +42,8 @@ describe("GenerationDetails", () => {
       .toBeInTheDocument();
     expect(screen.getByText("Working")).toBeInTheDocument();
     expect(screen.getByText("Available")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to gallery" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "All generations" })).not.toBeInTheDocument();
   });
 
   it("does not offer the View action for unavailable releases", () => {
